@@ -28,6 +28,12 @@
 -- Reminder System's About tab carries - what the addon is, author,
 -- license, the other Ideal addon, how-to notes - so the family
 -- reads the same in both addons. /idle about opens straight at it.
+-- 1.6.2: ABOUT WORDING ALIGNED TO THE FAMILY MASTER COPY
+-- (~/workspace/addons/about-tab-master.md, HQ, Jason 2026-12-05):
+-- the shared lines and the family one-liners now match the master
+-- word-for-word, em dashes included - the About page is identical
+-- on every Ideal addon except its family section and its own
+-- description and notes.
 
 local ADDON = "IdealDungeonLevelExplorer"
 
@@ -307,10 +313,10 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.6.2", "The About tab now uses the family's shared wording - the same page, word for word, on every Ideal addon." },
   { "1.6.1", "New About tab in the panel: what this addon is, who made it, the other Ideal addon, and how-to notes - the same About page Ideal Reminder System carries." },
   { "1.6.0", "The addon takes its full name: this folder is now IdealDungeonLevelExplorer. When you install this update, rename your settings file the same way - IdealDungeonLevel.lua becomes IdealDungeonLevelExplorer.lua, in your SavedVariables folder - so your Done marks carry over. New in this build: this What's New tab, and one chat line the first time you log in after an update." },
   { "1.5.2", "/idle is now the one and only slash command." },
-  { "1.5.0", "Horde support: every dungeon now shows Horde pickup and ideal levels too. The addon reads your character's faction and shows your side's numbers automatically - no button, no setting." },
 }
 
 -- 1.6.0: one chat line on the first login after an update, once per
@@ -781,12 +787,12 @@ local function CreatePanel()
     abText:SetText(
       "|cffffd200Ideal Dungeon Level Explorer" .. v .. "|r\n" ..
       "Author: Thaxtin\n\n" ..
-      "For every WoW Forever dungeon, the level you can pick up all of its quests, and the ideal level you can finish them all. The addon reads your character's faction and shows your side's numbers automatically - no button, no setting.\n\n" ..
-      "MIT License - Copyright (c) 2026 Thaxtin\n\n" ..
+      "For every WoW Forever dungeon, the level you can pick up all of its quests, and the ideal level you can finish them all. The addon reads your character's faction and shows your side's numbers automatically — no button, no setting.\n\n" ..
+      "MIT License — Copyright (c) 2026 Thaxtin\n\n" ..
       "|cffffd200Other Ideal addons:|r\n" ..
-      "Ideal Reminder System (IRS) - lightweight buff, weapon-enchant and item reminders for WoW Forever: auto class presets, party Soulstone tracking, and click-to-add custom reminders - no IDs to type. Opens with /irs.\n\n" ..
+      "Ideal Reminder System (IRS) — Lightweight buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.\n\n" ..
       "|cffffd200Notes:|r\n" ..
-      "Open the panel with /idle, the minimap eye button, or the Titan Panel readout. Click a dungeon to open it in the Dungeon Journal, if you have it. Shift+click a dungeon to mark it Done - Done dungeons stop raising level-up notices. Untick 'Notify on level-up' on the Dungeons tab to silence the notices.\n\n" ..
+      "Open the panel with /idle, the minimap eye button, or the Titan Panel readout. Click a dungeon to open it in the Dungeon Journal, if you have it. Shift+click a dungeon to mark it Done — Done dungeons stop raising level-up notices. Untick 'Notify on level-up' on the Dungeons tab to silence the notices.\n\n" ..
       "What changed in each build: see the What's New tab.")
   end
   about:Hide()
