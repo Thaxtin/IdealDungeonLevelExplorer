@@ -40,6 +40,12 @@
 -- support lives in each addon's own CurseForge comments, so the
 -- line reads "Questions or bugs: leave a comment on this addon's
 -- CurseForge page." The About page here is one flowing text block, so
+-- 1.6.5: HIDEABLE MINIMAP BUTTON (house rule, Jason 2026-12-05 -
+-- and Jason pulled it forward to before launch). A "Show minimap
+-- button" tick box at the panel's bottom-left, persisted as
+-- IdealDungeonLevelDB.showMinimap; /idle is the way back in when
+-- the button is hidden. The tick box lives on the Dungeons view
+-- only, like the Notify box.
 -- the family section already stacks and pushes the rest down -
 -- the master's flow build note is met by construction.
 
@@ -321,10 +327,10 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.6.5", "New tick box in the panel: Show minimap button. Untick it to hide the eye button on your minimap - /idle opens the panel either way." },
   { "1.6.4", "About tab: the help line now points to this addon's own CurseForge comments, where support actually happens." },
   { "1.6.3", "About tab: added the family help line - questions or bugs, see the Ideal Thaxtin page on CurseForge." },
   { "1.6.2", "The About tab now uses the family's shared wording - the same page, word for word, on every Ideal addon." },
-  { "1.6.1", "New About tab in the panel: what this addon is, who made it, the other Ideal addon, and how-to notes - the same About page Ideal Reminder System carries." },
 }
 
 -- 1.6.0: one chat line on the first login after an update, once per
@@ -742,6 +748,29 @@ local function CreatePanel()
   panel.notifyLabel = notifyLabel
   panel.notifyBox = notifyBox
 
+  -- 1.6.5: Show-minimap-button tick box (house rule: every Ideal
+  -- minimap button can be hidden from the options; /idle is the
+  -- way back in). Bottom-left of the panel, on the status line's
+  -- level - the controls line under the legend is full.
+  local minimapBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  minimapBox:SetSize(22, 22)
+  minimapBox:SetPoint("BOTTOMLEFT", 20, 24)
+  minimapBox:SetScript("OnClick", function(self)
+    if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
+    IdealDungeonLevelDB.showMinimap = self:GetChecked() and true or false
+    local b = _G["IdealDungeonLevelMinimapButton"]
+    if b then
+      if IdealDungeonLevelDB.showMinimap then b:Show() else b:Hide() end
+    end
+    NotifyChat("|cff33ff99IDLE:|r minimap button " .. (IdealDungeonLevelDB.showMinimap and "ON" or "OFF"))
+  end)
+  local minimapLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  minimapLabel:SetPoint("LEFT", minimapBox, "RIGHT", 2, 0)
+  minimapLabel:SetText("Show minimap button")
+  minimapLabel:SetTextColor(0.85, 0.85, 0.85)
+  panel.minimapLabel = minimapLabel
+  panel.minimapBox = minimapBox
+
   local status = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   status:SetPoint("BOTTOM", 0, 27)
   status:SetTextColor(0.95, 0.80, 0.45)
@@ -844,6 +873,8 @@ local function CreatePanel()
     SetVis(panel.hint, list)
     SetVis(panel.notifyBox, list)
     SetVis(panel.notifyLabel, list)
+    SetVis(panel.minimapBox, list)
+    SetVis(panel.minimapLabel, list)
     SetVis(panel.status, list)
     dungeonsTab.label:SetTextColor(0.75, 0.72, 0.62)
     whatsNewTab.label:SetTextColor(0.75, 0.72, 0.62)
@@ -866,6 +897,9 @@ local function CreatePanel()
   panel:SetScript("OnShow", function()
     if panel.notifyBox then
       panel.notifyBox:SetChecked(not (type(IdealDungeonLevelDB) == "table" and IdealDungeonLevelDB.notify == false))
+    end
+    if panel.minimapBox then
+      panel.minimapBox:SetChecked(not (type(IdealDungeonLevelDB) == "table" and IdealDungeonLevelDB.showMinimap == false))
     end
     RefreshRows()
     if PlaySound then pcall(PlaySound, 856) end  -- quest-log page turn
@@ -1077,6 +1111,9 @@ local function CreateMinimapButton()
   btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   PlaceButton()
+  if type(IdealDungeonLevelDB) == "table" and IdealDungeonLevelDB.showMinimap == false then
+    btn:Hide()
+  end
 end
 
 local loader = CreateFrame("Frame")
