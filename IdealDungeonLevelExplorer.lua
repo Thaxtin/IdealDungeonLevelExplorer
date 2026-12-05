@@ -24,6 +24,10 @@
 -- also adds the Ideal family's What's New pattern: one chat line on
 -- the first login after an update (fresh installs silent) and a
 -- What's New tab in the panel.
+-- 1.6.1: ABOUT TAB. A third tab carries the same static page Ideal
+-- Reminder System's About tab carries - what the addon is, author,
+-- license, the other Ideal addon, how-to notes - so the family
+-- reads the same in both addons. /idle about opens straight at it.
 
 local ADDON = "IdealDungeonLevelExplorer"
 
@@ -303,10 +307,10 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.6.1", "New About tab in the panel: what this addon is, who made it, the other Ideal addon, and how-to notes - the same About page Ideal Reminder System carries." },
   { "1.6.0", "The addon takes its full name: this folder is now IdealDungeonLevelExplorer. When you install this update, rename your settings file the same way - IdealDungeonLevel.lua becomes IdealDungeonLevelExplorer.lua, in your SavedVariables folder - so your Done marks carry over. New in this build: this What's New tab, and one chat line the first time you log in after an update." },
   { "1.5.2", "/idle is now the one and only slash command." },
   { "1.5.0", "Horde support: every dungeon now shows Horde pickup and ideal levels too. The addon reads your character's faction and shows your side's numbers automatically - no button, no setting." },
-  { "1.4.6", "The panel title is set in Cinzel, the guild-plaque font, over the crimson velvet banner." },
 }
 
 -- 1.6.0: one chat line on the first login after an update, once per
@@ -755,6 +759,39 @@ local function CreatePanel()
   whatsNew:Hide()
   panel.whatsNew = whatsNew
 
+  -- 1.6.1: About tab - the same static page Ideal Reminder System
+  -- carries (author, what it is, license, the other Ideal addon,
+  -- how-to notes). The heading reads the version live, so the
+  -- page can never drift from the build it ships in.
+  local about = CreateFrame("Frame", nil, panel)
+  about:SetPoint("TOPLEFT", 24, -130)
+  about:SetPoint("BOTTOMRIGHT", -24, 66)
+  local abText = about:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  abText:SetPoint("TOPLEFT", 2, -2)
+  abText:SetWidth(505)
+  abText:SetJustifyH("LEFT")
+  abText:SetTextColor(0.92, 0.90, 0.84)
+  do
+    local v = ""
+    local gm = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    if gm then
+      local ok, r = pcall(gm, ADDON, "Version")
+      if ok and type(r) == "string" and r ~= "" then v = " " .. r end
+    end
+    abText:SetText(
+      "|cffffd200Ideal Dungeon Level Explorer" .. v .. "|r\n" ..
+      "Author: Thaxtin\n\n" ..
+      "For every WoW Forever dungeon, the level you can pick up all of its quests, and the ideal level you can finish them all. The addon reads your character's faction and shows your side's numbers automatically - no button, no setting.\n\n" ..
+      "MIT License - Copyright (c) 2026 Thaxtin\n\n" ..
+      "|cffffd200Other Ideal addons:|r\n" ..
+      "Ideal Reminder System (IRS) - lightweight buff, weapon-enchant and item reminders for WoW Forever: auto class presets, party Soulstone tracking, and click-to-add custom reminders - no IDs to type. Opens with /irs.\n\n" ..
+      "|cffffd200Notes:|r\n" ..
+      "Open the panel with /idle, the minimap eye button, or the Titan Panel readout. Click a dungeon to open it in the Dungeon Journal, if you have it. Shift+click a dungeon to mark it Done - Done dungeons stop raising level-up notices. Untick 'Notify on level-up' on the Dungeons tab to silence the notices.\n\n" ..
+      "What changed in each build: see the What's New tab.")
+  end
+  about:Hide()
+  panel.about = about
+
   local function TabButton(text, x)
     local b = CreateFrame("Button", nil, panel, "BackdropTemplate")
     b:SetSize(118, 22)
@@ -770,8 +807,10 @@ local function CreatePanel()
   end
   local dungeonsTab = TabButton("Dungeons", 30)
   local whatsNewTab = TabButton("What's New", 152)
+  local aboutTab = TabButton("About", 274)
   panel.dungeonsTab = dungeonsTab
   panel.whatsNewTab = whatsNewTab
+  panel.aboutTab = aboutTab
 
   local function SetVis(w, on)
     if not w then return end
@@ -779,27 +818,34 @@ local function CreatePanel()
   end
   local function ShowView(which)
     local news = (which == "news")
+    local aboutV = (which == "about")
+    local list = not news and not aboutV
     SetVis(whatsNew, news)
-    SetVis(panel.list, not news)
-    for _, fs in ipairs(panel.headers or {}) do SetVis(fs, not news) end
-    SetVis(panel.goldLine, not news)
-    for _, w in ipairs(panel.legendWidgets or {}) do SetVis(w, not news) end
-    SetVis(panel.hint, not news)
-    SetVis(panel.notifyBox, not news)
-    SetVis(panel.notifyLabel, not news)
-    SetVis(panel.status, not news)
+    SetVis(about, aboutV)
+    SetVis(panel.list, list)
+    for _, fs in ipairs(panel.headers or {}) do SetVis(fs, list) end
+    SetVis(panel.goldLine, list)
+    for _, w in ipairs(panel.legendWidgets or {}) do SetVis(w, list) end
+    SetVis(panel.hint, list)
+    SetVis(panel.notifyBox, list)
+    SetVis(panel.notifyLabel, list)
+    SetVis(panel.status, list)
+    dungeonsTab.label:SetTextColor(0.75, 0.72, 0.62)
+    whatsNewTab.label:SetTextColor(0.75, 0.72, 0.62)
+    aboutTab.label:SetTextColor(0.75, 0.72, 0.62)
     if news then
       whatsNewTab.label:SetTextColor(1, 0.87, 0.60)
-      dungeonsTab.label:SetTextColor(0.75, 0.72, 0.62)
+    elseif aboutV then
+      aboutTab.label:SetTextColor(1, 0.87, 0.60)
     else
       dungeonsTab.label:SetTextColor(1, 0.87, 0.60)
-      whatsNewTab.label:SetTextColor(0.75, 0.72, 0.62)
     end
     panel.view = which
   end
   panel.ShowView = ShowView
   dungeonsTab:SetScript("OnClick", function() ShowView("dungeons") end)
   whatsNewTab:SetScript("OnClick", function() ShowView("news") end)
+  aboutTab:SetScript("OnClick", function() ShowView("about") end)
   ShowView("dungeons")
 
   panel:SetScript("OnShow", function()
@@ -1044,7 +1090,11 @@ end)
 SLASH_IDEALDUNGEONLEVEL1 = "/idle"
 SlashCmdList["IDEALDUNGEONLEVEL"] = function(msg)
   msg = string.lower(tostring(msg or ""))
-  if string.find(msg, "news", 1, true) then
+  if string.find(msg, "about", 1, true) then
+    if not panel then CreatePanel() end
+    panel.ShowView("about")
+    panel:Show()
+  elseif string.find(msg, "news", 1, true) then
     if not panel then CreatePanel() end
     panel.ShowView("news")
     panel:Show()
