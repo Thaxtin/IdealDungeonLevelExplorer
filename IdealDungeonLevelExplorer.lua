@@ -43,6 +43,12 @@
 -- 1.6.5: HIDEABLE MINIMAP BUTTON (house rule, Jason 2026-12-05 -
 -- and Jason pulled it forward to before launch). A "Show minimap
 -- button" tick box at the panel's bottom-left, persisted as
+-- 1.6.6: the tick box's label and the centred status line ran over
+-- each other at the bottom of the panel (Jason's screenshot, live
+-- on 1.6.5). The status line is now left-anchored past the label,
+-- so the two never share the same strip. Jason offered the What's
+-- New or About tabs as alternate homes for the tick box; not
+-- needed - and About stays text-only per the family master.
 -- IdealDungeonLevelDB.showMinimap; /idle is the way back in when
 -- the button is hidden. The tick box lives on the Dungeons view
 -- only, like the Notify box.
@@ -327,10 +333,10 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.6.6", "Fixed: the Show minimap button label and the level line at the bottom of the panel no longer run over each other." },
   { "1.6.5", "New tick box in the panel: Show minimap button. Untick it to hide the eye button on your minimap - /idle opens the panel either way." },
   { "1.6.4", "About tab: the help line now points to this addon's own CurseForge comments, where support actually happens." },
   { "1.6.3", "About tab: added the family help line - questions or bugs, see the Ideal Thaxtin page on CurseForge." },
-  { "1.6.2", "The About tab now uses the family's shared wording - the same page, word for word, on every Ideal addon." },
 }
 
 -- 1.6.0: one chat line on the first login after an update, once per
@@ -772,7 +778,8 @@ local function CreatePanel()
   panel.minimapBox = minimapBox
 
   local status = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  status:SetPoint("BOTTOM", 0, 27)
+  status:SetPoint("BOTTOMLEFT", 170, 30)
+  status:SetJustifyH("LEFT")
   status:SetTextColor(0.95, 0.80, 0.45)
   panel.status = status
 
