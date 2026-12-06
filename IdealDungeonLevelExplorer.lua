@@ -43,6 +43,20 @@
 -- 1.6.5: HIDEABLE MINIMAP BUTTON (house rule, Jason 2026-12-05 -
 -- and Jason pulled it forward to before launch). A "Show minimap
 -- button" tick box at the panel's bottom-left, persisted as
+-- 1.6.7: NEW ICON - the crimson pupil (Jason's pick from six drawn
+-- candidates, 2026-12-06). Jason called the old gold Titan eye
+-- "janky" and asked why the minimap button couldn't look as good
+-- as Fishing Buddy's. (For the record: a custom icon never failed
+-- on the minimap button - the GAME's eye failed on the Titan bar
+-- in 1.3.1, which is why the drawn eye existed; the minimap button
+-- wore the game's eye by Jason's November lightness call.) The
+-- design Jason settled on: Blizzard's dungeon glyph is a pupil,
+-- not an eye - so the icon is the pupil alone, deep crimson with
+-- a gold ring, its slit broader than a dragon's. IdealEye.tga is
+-- now that artwork (128x128, cut tight to its ring), and it serves
+-- ALL THREE spots: Titan, the minimap button, and the AddOns-list
+-- icon (.toc IconTexture). The minimap button drops the LFG-Eye
+-- sprite-sheet crop for the shipped file.
 -- 1.6.6: the tick box's label and the centred status line ran over
 -- each other at the bottom of the panel (Jason's screenshot, live
 -- on 1.6.5). The status line is now left-anchored past the label,
@@ -333,10 +347,10 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.6.7", "New icon: the crimson pupil. The minimap button and the Titan readout now wear IDLE's own crimson-and-gold pupil, drawn for the addon - the borrowed green eye and the old gold eye are retired." },
   { "1.6.6", "Fixed: the Show minimap button label and the level line at the bottom of the panel no longer run over each other." },
   { "1.6.5", "New tick box in the panel: Show minimap button. Untick it to hide the eye button on your minimap - /idle opens the panel either way." },
   { "1.6.4", "About tab: the help line now points to this addon's own CurseForge comments, where support actually happens." },
-  { "1.6.3", "About tab: added the family help line - questions or bugs, see the Ideal Thaxtin page on CurseForge." },
 }
 
 -- 1.6.0: one chat line on the first login after an update, once per
@@ -1067,8 +1081,7 @@ local function CreateMinimapButton()
   local icon = btn:CreateTexture(nil, "BACKGROUND")
   icon:SetSize(20, 20)
   icon:SetPoint("CENTER", 0, 0)
-  icon:SetTexture("Interface\\LFGFrame\\LFG-Eye")
-  icon:SetTexCoord(0, 0.125, 0, 0.25)  -- first frame of the LFG eye sprite sheet
+  icon:SetTexture("Interface\\AddOns\\IdealDungeonLevelExplorer\\IdealEye")
 
   local border = btn:CreateTexture(nil, "OVERLAY")
   border:SetSize(54, 54)
