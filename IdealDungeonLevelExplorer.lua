@@ -16,7 +16,7 @@
 -- full name, IdealDungeonLevelExplorer (Jason's ruling: the full name
 -- everywhere the name is used). Internal identifiers deliberately
 -- keep the short stem - the SavedVariables variable
--- (IdealDungeonLevelDB), the Titan registry id and the frame names
+-- (IdealDungeonLevelExplorerDB), the Titan registry id and the frame names
 -- are not display names, and renaming them would orphan settings.
 -- WoW names the on-disk settings FILE after the folder, though, so
 -- players keep their Done marks by renaming that file to match
@@ -63,13 +63,41 @@
 -- so the two never share the same strip. Jason offered the What's
 -- New or About tabs as alternate homes for the tick box; not
 -- needed - and About stays text-only per the family master.
--- IdealDungeonLevelDB.showMinimap; /idle is the way back in when
+-- IdealDungeonLevelExplorerDB.showMinimap; /idle is the way back in when
 -- the button is hidden. The tick box lives on the Dungeons view
 -- only, like the Notify box.
 -- the family section already stacks and pushes the rest down -
 -- the master's flow build note is met by construction.
 
-local ADDON = "IdealDungeonLevelExplorer"
+-- The addon names itself from its own load vararg - the name the
+-- game loaded this folder under - so a build can never read another
+-- build's .toc by mistake (the 1.6.8-T staging fault, 2026-12-19:
+-- a hardcoded name made the test build display the live version).
+local ADDON = ...
+-- Shared addon table (the per-addon namespace every file in this
+-- folder receives): the core publishes the few functions the
+-- Titan file pulls from, and Titan.lua publishes its refresh /
+-- create hooks back. (Family shape: IRS's BRM table.)
+local _, IDLE = ...
+IDLE = IDLE or {}
+IDLE.AddonName = ADDON
+
+-- 1.6.8 (house Rule 6): the settings store carries the full name.
+-- One-time migration: if the new store does not exist yet and the
+-- old one holds data, the old table moves across before anything
+-- else reads it. The .toc declares both globals for this release
+-- only; a later build drops the old declaration.
+local function MigrateStore()
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then
+    if type(IdealDungeonLevelDB) == "table" then
+      IdealDungeonLevelExplorerDB = IdealDungeonLevelDB
+    else
+      IdealDungeonLevelExplorerDB = {}
+    end
+  end
+end
+MigrateStore()
+IDLE.MigrateStore = MigrateStore
 
 -- name, level range,
 --   Alliance pickup-all (number or nil), Alliance pickup display,
@@ -122,14 +150,54 @@ local DATA = {
   { "Stratholme",                   "58-60", 57,  "57",              57,  "57",              60 },
 }
 
+-- ===== 1.6.8: level/secret hygiene =====
+-- On this client any value the game API hands back is secret until
+-- proven plain, and even comparing a secret value throws - so the
+-- secrecy check comes before every use (family rule, 2026-12-14).
+-- (The -T test build carried a lean anomaly log here; the shipping
+-- build removes it entirely, per the house rule.)
+local function IsSecret(v)
+  return type(issecretvalue) == "function" and issecretvalue(v) == true
+end
+-- The level the last PLAYER_LEVEL_UP event carried. The event's own
+-- value is trusted over a re-read: on this client a UnitLevel
+-- re-read in the same moment can still return the OLD level - that
+-- lag is the 1.6.7 Titan readout bug (live 2026-12-12; the ding
+-- notice, which uses the carried value, was right while the bar,
+-- which re-read, sat at the old count; Lab desk study 2026-12-14).
+local carriedLevel = nil
+local function DisplayLevel()
+  local lvl = nil
+  if UnitLevel then
+    local v = UnitLevel("player")
+    if type(v) == "number" and not IsSecret(v) then lvl = v end
+  end
+  if carriedLevel and (not lvl or carriedLevel > lvl) then
+    return carriedLevel
+  end
+  return lvl or 1
+end
+local function AddonVersion()
+  local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  if getMeta then
+    local ok, v = pcall(getMeta, ADDON, "Version")
+    if ok and type(v) == "string" and v ~= "" then return v end
+  end
+  return ""
+end
+IDLE.AddonVersion = AddonVersion
+
 -- (1.5.0) Faction accessors. The player's faction is read live from
 -- the client every time - there is deliberately NO setting for it
 -- (Jason: a button would be clunky; the addon just knows). Anything
 -- that is not "Horde" reads as Alliance, which also keeps headless
 -- stubs and odd clients safe.
 local function PlayerFaction()
-  if UnitFactionGroup and UnitFactionGroup("player") == "Horde" then
-    return "Horde"
+  if UnitFactionGroup then
+    local f = UnitFactionGroup("player")
+    if type(f) == "string" and not IsSecret(f) then
+      if f == "Horde" then return "Horde" end
+    end
   end
   return "Alliance"
 end
@@ -147,7 +215,7 @@ end
 
 -- SavedVariables type guard (1.1.5): a damaged SV file can hold a non-table
 -- root; coerce it so nothing downstream can throw on index.
-if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
+if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
 
 local ROW_H   = 16
 local VISIBLE = 22
@@ -157,27 +225,33 @@ local scrollOffset = 0
 
 -- Completed marks are per character: DB.doneByChar[charKey][dungeon].
 local function CharKey()
-  local name = UnitName("player") or "Unknown"
+  local name = UnitName and UnitName("player")
+  if type(name) ~= "string" or IsSecret(name) then
+    name = "Unknown"
+  end
   local realm = (GetRealmName and GetRealmName()) or ""
+  if type(realm) ~= "string" or IsSecret(realm) then realm = "" end
   return realm ~= "" and (name .. "-" .. realm) or name
 end
 
 local function IsDone(entry)
-  if type(IdealDungeonLevelDB) ~= "table" then return false end
-  local byChar = IdealDungeonLevelDB.doneByChar
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then return false end
+  local byChar = IdealDungeonLevelExplorerDB.doneByChar
   if type(byChar) ~= "table" then return false end
   local mine = byChar[CharKey()]
   return type(mine) == "table" and mine[entry[1]] == true
 end
 
-local RefreshTitan = function() end
+local function RefreshTitan()
+  if IDLE.RefreshTitan then IDLE.RefreshTitan() end
+end
 
 local function ToggleDone(entry)
-  if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
-  if type(IdealDungeonLevelDB.doneByChar) ~= "table" then IdealDungeonLevelDB.doneByChar = {} end
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+  if type(IdealDungeonLevelExplorerDB.doneByChar) ~= "table" then IdealDungeonLevelExplorerDB.doneByChar = {} end
   local key = CharKey()
-  if type(IdealDungeonLevelDB.doneByChar[key]) ~= "table" then IdealDungeonLevelDB.doneByChar[key] = {} end
-  local mine = IdealDungeonLevelDB.doneByChar[key]
+  if type(IdealDungeonLevelExplorerDB.doneByChar[key]) ~= "table" then IdealDungeonLevelExplorerDB.doneByChar[key] = {} end
+  local mine = IdealDungeonLevelExplorerDB.doneByChar[key]
   mine[entry[1]] = not mine[entry[1]] or nil
   RefreshTitan()
   return mine[entry[1]] == true
@@ -187,7 +261,7 @@ local function RowColor(entry)
   if IsDone(entry) then
     return 0.30, 0.55, 0.95        -- blue: completed (marked done)
   end
-  local lvl = UnitLevel("player") or 1
+  local lvl = DisplayLevel()
   local rangeMax = tonumber(string.match(entry[2], "(%d+)$"))
   if rangeMax and lvl > rangeMax then
     return 0.45, 0.45, 0.45        -- grey: outleveled, past this dungeon's scope
@@ -203,7 +277,7 @@ end
 local function RefreshRows()
   if not panel then return end
   if panel.status then
-    local lvl = UnitLevel("player") or 1
+    local lvl = DisplayLevel()
     local ready = 0
     for _, e in ipairs(DATA) do
       local rangeMax = tonumber(string.match(e[2], "(%d+)$"))
@@ -243,7 +317,7 @@ end
 -- pickup-all or complete-all opens up, say so once - in chat (so it
 -- can be scrolled back to) and as a brief centre-screen line.
 -- Toggle: the panel checkbox, or /idle notify. Default ON; the choice
--- is saved in IdealDungeonLevelDB.notify.
+-- is saved in IdealDungeonLevelExplorerDB.notify.
 local function NotifyChat(text)
   local frame = DEFAULT_CHAT_FRAME or ChatFrame1
   if frame and frame.AddMessage then pcall(frame.AddMessage, frame, text) end
@@ -305,10 +379,10 @@ local function OpeningsAt(lvl)
 end
 
 local function CheckLevelNotifications(newLevel)
-  if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
-  if IdealDungeonLevelDB.notify == false then return end
-  local lvl = newLevel or UnitLevel("player") or 0
-  IdealDungeonLevelDB.lastAnnouncedLevel = lvl
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+  if IdealDungeonLevelExplorerDB.notify == false then return end
+  local lvl = newLevel or DisplayLevel()
+  IdealDungeonLevelExplorerDB.lastAnnouncedLevel = lvl
   local pickup, ideal = OpeningsAt(lvl)
   if #pickup > 0 then
     local names = table.concat(pickup, ", ")
@@ -327,13 +401,13 @@ end
 -- was never recorded (missed, or the addon was updated in between),
 -- say it once in chat at login instead of losing it forever.
 local function CatchUpNotifications()
-  if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
-  if IdealDungeonLevelDB.notify == false then return end
-  local lvl = UnitLevel("player") or 0
-  if IdealDungeonLevelDB.lastAnnouncedLevel == lvl then return end
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+  if IdealDungeonLevelExplorerDB.notify == false then return end
+  local lvl = DisplayLevel()
+  if IdealDungeonLevelExplorerDB.lastAnnouncedLevel == lvl then return end
   local pickup, ideal = OpeningsAt(lvl)
   if #pickup == 0 and #ideal == 0 then return end
-  IdealDungeonLevelDB.lastAnnouncedLevel = lvl
+  IdealDungeonLevelExplorerDB.lastAnnouncedLevel = lvl
   if #pickup > 0 then
     NotifyChat("|cff33ff99IDLE:|r At level " .. lvl .. " you can pick up ALL quests for: " .. table.concat(pickup, ", "))
   end
@@ -347,10 +421,8 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
-  { "1.6.7", "New icon: the crimson pupil. The minimap button and the Titan readout now wear IDLE's own crimson-and-gold pupil, drawn for the addon - the borrowed green eye and the old gold eye are retired." },
-  { "1.6.6", "Fixed: the Show minimap button label and the level line at the bottom of the panel no longer run over each other." },
-  { "1.6.5", "New tick box in the panel: Show minimap button. Untick it to hide the eye button on your minimap - /idle opens the panel either way." },
-  { "1.6.4", "About tab: the help line now points to this addon's own CurseForge comments, where support actually happens." },
+  { "1.1.0", "Fixed: the Titan readout could sit on your old level right after a ding - it now updates with the level you just gained. The Titan button's right-click menu opens now, the tabs live inside the panel in the family style, and the AddOns list shows the Ideal seal; the crimson pupil stays on the minimap button and the Titan readout. The minimap button also gains a right-click menu, and dragging it no longer opens the panel by accident. In Titan Panel's plugin menu, IDLE now files under its own Ideal heading. The About and What's New pages now stop scrolling at the end of their text instead of letting it scroll away, and start right under the tabs. The Titan tooltip shows its name once." },
+  { "1.0.0", "New icon: the crimson pupil. The minimap button and the Titan readout now wear IDLE's own crimson-and-gold pupil, drawn for the addon - the borrowed green eye and the old gold eye are retired." },
 }
 
 -- 1.6.0: one chat line on the first login after an update, once per
@@ -360,7 +432,7 @@ local WHATS_NEW = {
 -- lastAnnouncedLevel). Runs FIRST in the login handler, before any
 -- default-setting writes would make a fresh table look populated.
 local function AnnounceUpdate()
-  if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
   local version = nil
   local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
   if getMeta then
@@ -368,10 +440,10 @@ local function AnnounceUpdate()
     if ok and type(v) == "string" and v ~= "" then version = v end
   end
   if not version then return end
-  if IdealDungeonLevelDB.lastSeenVersion == version then return end
+  if IdealDungeonLevelExplorerDB.lastSeenVersion == version then return end
   local fresh = true
-  for _ in pairs(IdealDungeonLevelDB) do fresh = false break end
-  IdealDungeonLevelDB.lastSeenVersion = version
+  for _ in pairs(IdealDungeonLevelExplorerDB) do fresh = false break end
+  IdealDungeonLevelExplorerDB.lastSeenVersion = version
   if fresh then return end
   NotifyChat("|cff33ff99IDLE:|r Ideal Dungeon Level Explorer updated to v" .. version .. " - see the What's New tab in the panel (/idle) for what changed.")
 end
@@ -380,9 +452,9 @@ end
 -- what the notification check sees - toggle state, openings, and any
 -- openings silenced because the dungeon is marked Done.
 local function TestNotifications()
-  if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
-  local lvl = UnitLevel("player") or 0
-  NotifyChat("|cff33ff99IDLE test:|r level " .. lvl .. " - notifications are " .. (IdealDungeonLevelDB.notify == false and "OFF" or "ON"))
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+  local lvl = DisplayLevel()
+  NotifyChat("|cff33ff99IDLE test:|r level " .. lvl .. " - notifications are " .. (IdealDungeonLevelExplorerDB.notify == false and "OFF" or "ON"))
   local any = false
   for _, e in ipairs(DATA) do
     local kind = nil
@@ -400,7 +472,7 @@ local function TestNotifications()
   if not any then
     NotifyChat("|cff33ff99IDLE test:|r no dungeon opens at level " .. lvl .. " - a ding here announces nothing")
   end
-  if IdealDungeonLevelDB.notify == false then return end
+  if IdealDungeonLevelExplorerDB.notify == false then return end
   local pickup, ideal = OpeningsAt(lvl)
   if #ideal > 0 then
     NotifyCenter("IDLE: ideal level for " .. table.concat(ideal, ", "))
@@ -476,6 +548,14 @@ local function SetScrollOffset(value)
   local maxOffset = math.max(0, #DATA - VISIBLE)
   scrollOffset = math.min(maxOffset, math.max(0, value))
   RefreshRows()
+  if panel and panel.listBar then
+    local bar = panel.listBar
+    bar:SetMinMaxValues(0, maxOffset)
+    bar._syncing = true
+    bar:SetValue(scrollOffset)
+    bar._syncing = false
+    if maxOffset > 0 then bar:Show() else bar:Hide() end
+  end
 end
 
 -- ===== Ideal house style (1.4.0) =====
@@ -501,7 +581,7 @@ end
 
 local function CreatePanel()
   panel = CreateFrame("Frame", "IdealDungeonLevelPanel", UIParent, "BackdropTemplate")
-  panel:SetSize(560, 532)
+  panel:SetSize(560, 562)
   panel:SetPoint("CENTER")
   panel:SetBackdrop({
     bgFile   = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
@@ -609,7 +689,7 @@ local function CreatePanel()
 
   local sub = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   sub:SetPoint("TOP", title, "BOTTOM", 0, -2)
-  sub:SetText("WoW Forever - one run, every quest  |  Alliance & Horde levels verified Dec 3, 2026")
+  sub:SetText("One run, every quest  |  Alliance & Horde levels verified Dec 3, 2026")
   sub:SetTextColor(1, 0.87, 0.60)
 
   local legendWidgets = {}
@@ -624,16 +704,16 @@ local function CreatePanel()
   for _, item in ipairs(legend) do
     local edge = panel:CreateTexture(nil, "ARTWORK")
     edge:SetSize(12, 12)
-    edge:SetPoint("TOPLEFT", lx - 1, -69)
+    edge:SetPoint("TOPLEFT", lx - 1, -99)
     edge:SetColorTexture(HOUSE_EDGE[1], HOUSE_EDGE[2], HOUSE_EDGE[3], 0.55)
     local sw = panel:CreateTexture(nil, "ARTWORK")
     sw:SetSize(10, 10)
-    sw:SetPoint("TOPLEFT", lx, -70)
+    sw:SetPoint("TOPLEFT", lx, -100)
     sw:SetColorTexture(item[1], item[2], item[3], 1)
     local fs = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     fs:SetPoint("LEFT", sw, "RIGHT", 4, 0)
     fs:SetText(item[4])
-    fs:SetTextColor(0.85, 0.85, 0.85)
+    fs:SetTextColor(0.92, 0.90, 0.84)
     legendWidgets[#legendWidgets + 1] = edge
     legendWidgets[#legendWidgets + 1] = sw
     legendWidgets[#legendWidgets + 1] = fs
@@ -642,10 +722,10 @@ local function CreatePanel()
   panel.legendWidgets = legendWidgets
 
   local hint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  hint:SetPoint("TOP", 55, -88)
+  hint:SetPoint("TOP", 55, -124)
   hint:SetJustifyH("CENTER")
   hint:SetText("Click a row: Dungeon Journal  |  Shift+click: mark Done")
-  hint:SetTextColor(0.95, 0.85, 0.55)
+  hint:SetTextColor(0.92, 0.90, 0.84)
   panel.hint = hint
 
   -- House close button (1.4.0): the stock UIPanelCloseButton was
@@ -675,7 +755,7 @@ local function CreatePanel()
   panel.headers = {}
   local function Header(text, x, justify)
     local fs = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    fs:SetPoint("TOPLEFT", x + 22, -112)
+    fs:SetPoint("TOPLEFT", x + 22, -142)
     fs:SetJustifyH(justify or "LEFT")
     fs:SetText(text)
     fs:SetTextColor(1, 0.82, 0)
@@ -688,8 +768,8 @@ local function CreatePanel()
   Header("Complete ALL", COL.complete)
 
   local line = panel:CreateTexture(nil, "ARTWORK")
-  line:SetPoint("TOPLEFT", 26, -126)
-  line:SetPoint("TOPRIGHT", -26, -126)
+  line:SetPoint("TOPLEFT", 26, -156)
+  line:SetPoint("TOPRIGHT", -26, -156)
   line:SetHeight(1)
   line:SetColorTexture(1, 0.82, 0, 0.5)
   panel.goldLine = line
@@ -697,7 +777,7 @@ local function CreatePanel()
   -- Hand-rolled scrolling (the DungeonManager pattern): fixed row frames,
   -- an offset integer, and the mouse wheel — no scroll template.
   local list = CreateFrame("Frame", nil, panel)
-  list:SetPoint("TOPLEFT", 24, -130)
+  list:SetPoint("TOPLEFT", 24, -160)
   list:SetPoint("BOTTOMRIGHT", -24, 66)
   list:EnableMouse(true)
   list:EnableMouseWheel(true)
@@ -708,7 +788,7 @@ local function CreatePanel()
 
   for i = 1, VISIBLE do
     local row = CreateFrame("Frame", nil, list)
-    row:SetSize(512, ROW_H)
+    row:SetSize(494, ROW_H)
     row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
     local shade = row:CreateTexture(nil, "BACKGROUND")
     shade:SetAllPoints()
@@ -749,22 +829,48 @@ local function CreatePanel()
     row.name     = Cell(COL.name, 235)
     row.range    = Cell(COL.range, 65)
     row.pickup   = Cell(COL.pickup, 105)
-    row.complete = Cell(COL.complete, 60)
+    row.complete = Cell(COL.complete, 52)
     rows[i] = row
   end
 
+  -- 1.6.8: visible scrollbar for the dungeon list (family SOP
+  -- section 8, IRS's pattern) - a thin slider with a muted-gold
+  -- thumb. It hides itself when the whole list fits; the mouse
+  -- wheel on the list keeps working as before.
+  local listBar = CreateFrame("Slider", nil, panel)
+  listBar:SetOrientation("VERTICAL")
+  listBar:SetSize(10, 336)
+  listBar:SetPoint("TOPLEFT", 524, -160)
+  listBar:SetMinMaxValues(0, math.max(0, #DATA - VISIBLE))
+  listBar:SetValueStep(1)
+  listBar:SetValue(0)
+  local listThumb = listBar:CreateTexture(nil, "OVERLAY")
+  listThumb:SetTexture("Interface\\Buttons\\WHITE8X8")
+  listThumb:SetVertexColor(0.55, 0.48, 0.3)
+  listThumb:SetSize(10, 36)
+  listBar:SetThumbTexture(listThumb)
+  listBar:EnableMouseWheel(true)
+  listBar:SetScript("OnMouseWheel", function(_, delta)
+    SetScrollOffset(scrollOffset - delta * 3)
+  end)
+  listBar:SetScript("OnValueChanged", function(self, value)
+    if self._syncing then return end
+    SetScrollOffset(math.floor(value + 0.5))
+  end)
+  panel.listBar = listBar
+
   local notifyBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
   notifyBox:SetSize(22, 22)
-  notifyBox:SetPoint("TOPLEFT", 22, -82)
+  notifyBox:SetPoint("TOPLEFT", 22, -118)
   notifyBox:SetScript("OnClick", function(self)
-    if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
-    IdealDungeonLevelDB.notify = self:GetChecked() and true or false
-    NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelDB.notify and "ON" or "OFF"))
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    IdealDungeonLevelExplorerDB.notify = self:GetChecked() and true or false
+    NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
   end)
   local notifyLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   notifyLabel:SetPoint("LEFT", notifyBox, "RIGHT", 2, 0)
   notifyLabel:SetText("Notify on level-up")
-  notifyLabel:SetTextColor(0.85, 0.85, 0.85)
+  notifyLabel:SetTextColor(0.92, 0.90, 0.84)
   panel.notifyLabel = notifyLabel
   panel.notifyBox = notifyBox
 
@@ -776,103 +882,225 @@ local function CreatePanel()
   minimapBox:SetSize(22, 22)
   minimapBox:SetPoint("BOTTOMLEFT", 20, 24)
   minimapBox:SetScript("OnClick", function(self)
-    if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
-    IdealDungeonLevelDB.showMinimap = self:GetChecked() and true or false
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    IdealDungeonLevelExplorerDB.showMinimap = self:GetChecked() and true or false
     local b = _G["IdealDungeonLevelMinimapButton"]
     if b then
-      if IdealDungeonLevelDB.showMinimap then b:Show() else b:Hide() end
+      if IdealDungeonLevelExplorerDB.showMinimap then b:Show() else b:Hide() end
     end
-    NotifyChat("|cff33ff99IDLE:|r minimap button " .. (IdealDungeonLevelDB.showMinimap and "ON" or "OFF"))
+    NotifyChat("|cff33ff99IDLE:|r minimap button " .. (IdealDungeonLevelExplorerDB.showMinimap and "ON" or "OFF"))
   end)
   local minimapLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   minimapLabel:SetPoint("LEFT", minimapBox, "RIGHT", 2, 0)
   minimapLabel:SetText("Show minimap button")
-  minimapLabel:SetTextColor(0.85, 0.85, 0.85)
+  minimapLabel:SetTextColor(0.92, 0.90, 0.84)
   panel.minimapLabel = minimapLabel
   panel.minimapBox = minimapBox
 
   local status = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   status:SetPoint("BOTTOMLEFT", 170, 30)
   status:SetJustifyH("LEFT")
-  status:SetTextColor(0.95, 0.80, 0.45)
+  status:SetTextColor(0.92, 0.90, 0.84)
   panel.status = status
 
   local foot = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   foot:SetPoint("BOTTOM", 0, 12)
-  foot:SetText("An Ideal addon by Thaxtin  |  Also: Ideal Reminder System (/irs) - buffs, food & emergency potions")
+  foot:SetWidth(520)
+  foot:SetJustifyH("CENTER")
+  foot:SetWordWrap(false)
+  foot:SetText("An Ideal addon by Thaxtin — Ideal Dungeon Level Explorer (/idle)")
   foot:SetTextColor(0.62, 0.53, 0.36)
 
-  -- 1.6.0: What's New tab (house rule 17). Two house tabs hang
-  -- below the panel's bottom edge, character-sheet style, and swap
-  -- the list area between the dungeon rows and the What's New page.
-  local whatsNew = CreateFrame("Frame", nil, panel)
-  whatsNew:SetPoint("TOPLEFT", 24, -130)
-  whatsNew:SetPoint("BOTTOMRIGHT", -24, 66)
-  local wnText = whatsNew:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  wnText:SetPoint("TOPLEFT", 2, -2)
-  wnText:SetWidth(505)
-  wnText:SetJustifyH("LEFT")
-  wnText:SetTextColor(0.92, 0.90, 0.84)
+  -- 1.6.8: the text pages ride real scroll frames (family SOP
+  -- sections 8/9/11): a thin visible bar in IRS's pattern that
+  -- hides itself when the page fits whole, and every page opens
+  -- at its own top - the scroll resets on tab select.
+  local function MakeTextPage()
+    local page = CreateFrame("Frame", nil, panel)
+    -- The text pages start right under the tabs (the family's
+    -- -100 line, as IRS's pages do): the dungeon view's lower
+    -- start is for its legend and header rows, and leaving the
+    -- text pages there opened a dead gap under the tabs
+    -- (Thaxtin's live catch, 2026-12-19 - "text sits low").
+    page:SetPoint("TOPLEFT", 24, -100)
+    page:SetPoint("BOTTOMRIGHT", -24, 66)
+    local sf = CreateFrame("ScrollFrame", nil, page)
+    sf:SetPoint("TOPLEFT", 0, 0)
+    sf:SetPoint("BOTTOMRIGHT", -14, 0)
+    local child = CreateFrame("Frame", nil, sf)
+    child:SetSize(492, 396)
+    sf:SetScrollChild(child)
+    sf:EnableMouseWheel(true)
+    local bar = CreateFrame("Slider", nil, page)
+    bar:SetOrientation("VERTICAL")
+    bar:SetSize(10, 396)
+    bar:SetPoint("TOPRIGHT", 0, 0)
+    bar:SetMinMaxValues(0, 0)
+    bar:SetValueStep(1)
+    bar:SetValue(0)
+    local thumb = bar:CreateTexture(nil, "OVERLAY")
+    thumb:SetTexture("Interface\\Buttons\\WHITE8X8")
+    thumb:SetVertexColor(0.55, 0.48, 0.3)
+    thumb:SetSize(10, 36)
+    bar:SetThumbTexture(thumb)
+    -- Every scroll set goes through SetScroll, which clamps to
+    -- the real range: this client's SetVerticalScroll does not
+    -- clamp on its own, so an unclamped wheel could scroll the
+    -- page's text clean off the top and lose it (Thaxtin's live
+    -- catch, 2026-12-19 - both text pages; the dungeon list was
+    -- never affected, its own offset setter already clamps).
+    local function MaxOff()
+      return math.max(0, child:GetHeight() - sf:GetHeight())
+    end
+    local function SetScroll(v)
+      local m = MaxOff()
+      if v < 0 then v = 0 elseif v > m then v = m end
+      sf:SetVerticalScroll(v)
+    end
+    local function SyncBar()
+      local maxOff = MaxOff()
+      bar:SetMinMaxValues(0, maxOff)
+      bar._syncing = true
+      bar:SetValue(sf:GetVerticalScroll())
+      bar._syncing = false
+      if maxOff > 0 then bar:Show() else bar:Hide() end
+    end
+    sf:SetScript("OnMouseWheel", function(self, delta)
+      SetScroll(self:GetVerticalScroll() - delta * 30)
+      SyncBar()
+    end)
+    bar:EnableMouseWheel(true)
+    bar:SetScript("OnMouseWheel", function(_, delta)
+      SetScroll(sf:GetVerticalScroll() - delta * 30)
+      SyncBar()
+    end)
+    bar:SetScript("OnValueChanged", function(self, value)
+      if self._syncing then return end
+      SetScroll(value)
+    end)
+    page.scrollFrame = sf
+    page.child = child
+    page.bar = bar
+    page.SyncBar = SyncBar
+    page.SetScroll = SetScroll
+    page.ResetScroll = function()
+      SetScroll(0)
+      SyncBar()
+    end
+    page:Hide()
+    return page
+  end
+
+  -- What's New (house rule 17 + SOP section 11): two-tier text -
+  -- version in landmark gold, body in cream - capped at the last
+  -- five versions, anchored at the bottom by the Published line.
+  local whatsNew = MakeTextPage()
+  panel.whatsNew = whatsNew
   do
     local parts = {}
+    local n = 0
     for _, e in ipairs(WHATS_NEW) do
+      n = n + 1
+      if n > 5 then break end
       parts[#parts + 1] = "|cffffd200" .. e[1] .. "|r  " .. e[2]
     end
+    parts[#parts + 1] = "Published December 6, 2026"
+    local wnText = whatsNew.child:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    wnText:SetPoint("TOPLEFT", 0, 0)
+    wnText:SetWidth(492)
+    wnText:SetJustifyH("LEFT")
+    wnText:SetTextColor(0.92, 0.90, 0.84)
     wnText:SetText(table.concat(parts, "\n\n"))
+    local h = 336
+    local ok, gh = pcall(function() return wnText:GetStringHeight() end)
+    if ok and type(gh) == "number" and gh > 0 then h = gh + 6 end
+    whatsNew.child:SetSize(492, h)
+    panel.wnText = wnText
   end
-  whatsNew:Hide()
-  panel.whatsNew = whatsNew
 
-  -- 1.6.1: About tab - the same static page Ideal Reminder System
-  -- carries (author, what it is, license, the other Ideal addon,
-  -- how-to notes). The heading reads the version live, so the
-  -- page can never drift from the build it ships in.
-  local about = CreateFrame("Frame", nil, panel)
-  about:SetPoint("TOPLEFT", 24, -130)
-  about:SetPoint("BOTTOMRIGHT", -24, 66)
-  local abText = about:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  abText:SetPoint("TOPLEFT", 2, -2)
-  abText:SetWidth(505)
-  abText:SetJustifyH("LEFT")
-  abText:SetTextColor(0.92, 0.90, 0.84)
-  do
-    local v = ""
-    local gm = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
-    if gm then
-      local ok, r = pcall(gm, ADDON, "Version")
-      if ok and type(r) == "string" and r ~= "" then v = " " .. r end
-    end
-    abText:SetText(
-      "|cffffd200Ideal Dungeon Level Explorer" .. v .. "|r\n" ..
-      "Author: Thaxtin\n\n" ..
-      "For every WoW Forever dungeon, the level you can pick up all of its quests, and the ideal level you can finish them all. The addon reads your character's faction and shows your side's numbers automatically — no button, no setting.\n\n" ..
-      "MIT License — Copyright (c) 2026 Thaxtin\n\n" ..
-      "Questions or bugs: leave a comment on this addon's CurseForge page.\n\n" ..
-      "|cffffd200Other Ideal addons:|r\n" ..
-      "Ideal Reminder System (IRS) — Lightweight buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.\n\n" ..
-      "|cffffd200Notes:|r\n" ..
-      "Open the panel with /idle, the minimap eye button, or the Titan Panel readout. Click a dungeon to open it in the Dungeon Journal, if you have it. Shift+click a dungeon to mark it Done — Done dungeons stop raising level-up notices. Untick 'Notify on level-up' on the Dungeons tab to silence the notices.\n\n" ..
-      "What changed in each build: see the What's New tab.")
-  end
-  about:Hide()
+  -- About tab: the family page (About master + SOP section 9) -
+  -- separate wrapped blocks with real gaps between them, never
+  -- packed line to line; the family section lists the other
+  -- PUBLISHED Ideal addons only, names in landmark gold, and the
+  -- page carries IDLE's data-verified line. The heading reads
+  -- the version live, so it can never drift from the build.
+  local about = MakeTextPage()
   panel.about = about
+  do
+    local child = about.child
+    local ver = AddonVersion()
+    local v = ver and (" " .. ver) or ""
+    local y = 0
+    local blocks = {}
+    local function Block(text, font, r, g, b)
+      local fs = child:CreateFontString(nil, "OVERLAY", font or "GameFontNormal")
+      fs:SetPoint("TOPLEFT", 0, -y)
+      fs:SetWidth(492)
+      fs:SetJustifyH("LEFT")
+      fs:SetTextColor(r or 0.92, g or 0.90, b or 0.84)
+      fs:SetText(text)
+      local h = 12
+      local ok, gh = pcall(function() return fs:GetStringHeight() end)
+      if ok and type(gh) == "number" and gh > 0 then h = gh end
+      y = y + h + 14
+      blocks[#blocks + 1] = fs
+      return fs
+    end
+    Block("|cffffd200Ideal Dungeon Level Explorer" .. v .. "|r", "GameFontNormalLarge")
+    Block("Author: Thaxtin")
+    Block("For every WoW Forever dungeon, the level you can pick up all of its quests, and the ideal level you can finish them all. The addon reads your character's faction and shows your side's numbers automatically — no button, no setting.")
+    Block("Alliance & Horde levels verified Dec 3, 2026", nil, 1, 0.87, 0.60)
+    Block("MIT License — Copyright (c) 2026 Thaxtin")
+    Block("Questions or bugs: leave a comment on this addon's CurseForge page.")
+    Block("|cffffd200Other Ideal addons:|r")
+    Block("|cffffd200Ideal Reminder System (IRS)|r — Lightweight buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.")
+    Block("|cffffd200Ideal Monster Observation Bank (IMOB)|r — Quietly learns the truth about WoW Forever mobs — what they cast, what they drop, and whether they run — from real fights, and banks it for your tooltips.")
+    Block("|cffffd200Ideal Gold Overview, Live Display (IGOLD)|r — Your gold, day by day: today's net, yesterday, this week and this month, every character's balance and the all-characters total.")
+    Block("|cffffd200Ideal One-Click Purveyor, Evaluator & Net (IOPEN)|r — Shows whether the profession items in your bags are worth more disenchanted or sold — labelled prices on every bag tooltip, and one click to process them.")
+    Block("|cffffd200Notes:|r")
+    Block("Open the panel with /idle, the minimap eye button, or the Titan Panel readout. Click a dungeon to open it in the Dungeon Journal, if you have it. Shift+click a dungeon to mark it Done — Done dungeons stop raising level-up notices. Untick 'Notify on level-up' on the Dungeons tab to silence the notices.")
+    Block("What changed in each build: see the What's New tab.")
+    child:SetSize(492, y + 6)
+    panel.aboutBlocks = blocks
+  end
 
+  -- 1.6.8: the tabs live INSIDE the panel (family SOP section 8),
+  -- under the header and before the legend, built with the house
+  -- button kit (section 7): deep red-brown face, hairline gold
+  -- edge, cream label. Selection is marked by the PAIR - the gold
+  -- underline plus the label contrast (active cream-gold, inactive
+  -- dimmed). The panel grew by the tab row's height, so the
+  -- dungeon table keeps the room it always had.
   local function TabButton(text, x)
     local b = CreateFrame("Button", nil, panel, "BackdropTemplate")
-    b:SetSize(118, 22)
-    b:SetPoint("BOTTOMLEFT", x, -19)
-    HouseBackdrop(b, 0.10, 0.10, 0.11, HOUSE_EDGE)
-    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b:SetSize(104, 24)
+    b:SetPoint("TOPLEFT", x, -68)
+    HouseBackdrop(b, 0.23, 0.06, 0.05, HOUSE_EDGE)
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     fs:SetAllPoints(b)
     fs:SetText(text)
-    fs:SetTextColor(0.75, 0.72, 0.62)
+    fs:SetTextColor(0.70, 0.64, 0.55)
     b:SetFontString(fs)
     b.label = fs
+    local hi = b:CreateTexture()
+    hi:SetAllPoints(b)
+    hi:SetColorTexture(1, 0.85, 0.4, 0.16)
+    b:SetHighlightTexture(hi)
+    local pu = b:CreateTexture()
+    pu:SetAllPoints(b)
+    pu:SetColorTexture(0, 0, 0, 0.28)
+    b:SetPushedTexture(pu)
+    local ul = b:CreateTexture(nil, "OVERLAY")
+    ul:SetSize(100, 2)
+    ul:SetPoint("BOTTOM", 0, 2)
+    ul:SetColorTexture(1, 0.82, 0.35, 1)
+    ul:Hide()
+    b.underline = ul
     return b
   end
-  local dungeonsTab = TabButton("Dungeons", 30)
-  local whatsNewTab = TabButton("What's New", 152)
-  local aboutTab = TabButton("About", 274)
+  local dungeonsTab = TabButton("Dungeons", 16)
+  local whatsNewTab = TabButton("What's New", 126)
+  local aboutTab = TabButton("About", 236)
   panel.dungeonsTab = dungeonsTab
   panel.whatsNewTab = whatsNewTab
   panel.aboutTab = aboutTab
@@ -888,6 +1116,7 @@ local function CreatePanel()
     SetVis(whatsNew, news)
     SetVis(about, aboutV)
     SetVis(panel.list, list)
+    SetVis(panel.listBar, list)
     for _, fs in ipairs(panel.headers or {}) do SetVis(fs, list) end
     SetVis(panel.goldLine, list)
     for _, w in ipairs(panel.legendWidgets or {}) do SetVis(w, list) end
@@ -897,15 +1126,23 @@ local function CreatePanel()
     SetVis(panel.minimapBox, list)
     SetVis(panel.minimapLabel, list)
     SetVis(panel.status, list)
-    dungeonsTab.label:SetTextColor(0.75, 0.72, 0.62)
-    whatsNewTab.label:SetTextColor(0.75, 0.72, 0.62)
-    aboutTab.label:SetTextColor(0.75, 0.72, 0.62)
+    dungeonsTab.label:SetTextColor(0.70, 0.64, 0.55)
+    whatsNewTab.label:SetTextColor(0.70, 0.64, 0.55)
+    aboutTab.label:SetTextColor(0.70, 0.64, 0.55)
+    dungeonsTab.underline:Hide()
+    whatsNewTab.underline:Hide()
+    aboutTab.underline:Hide()
     if news then
       whatsNewTab.label:SetTextColor(1, 0.87, 0.60)
+      whatsNewTab.underline:Show()
+      whatsNew.ResetScroll()
     elseif aboutV then
       aboutTab.label:SetTextColor(1, 0.87, 0.60)
+      aboutTab.underline:Show()
+      about.ResetScroll()
     else
       dungeonsTab.label:SetTextColor(1, 0.87, 0.60)
+      dungeonsTab.underline:Show()
     end
     panel.view = which
   end
@@ -917,10 +1154,10 @@ local function CreatePanel()
 
   panel:SetScript("OnShow", function()
     if panel.notifyBox then
-      panel.notifyBox:SetChecked(not (type(IdealDungeonLevelDB) == "table" and IdealDungeonLevelDB.notify == false))
+      panel.notifyBox:SetChecked(not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false))
     end
     if panel.minimapBox then
-      panel.minimapBox:SetChecked(not (type(IdealDungeonLevelDB) == "table" and IdealDungeonLevelDB.showMinimap == false))
+      panel.minimapBox:SetChecked(not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.showMinimap == false))
     end
     RefreshRows()
     if PlaySound then pcall(PlaySound, 856) end  -- quest-log page turn
@@ -939,22 +1176,18 @@ end
 -- (e.g. EllesmereUI) hiding the button and collectors such as
 -- MinimapButtonButton not picking it up (vetting finding X4). The guard
 -- keeps creation exactly-once even if the login flow is re-entered.
--- ===== Titan Panel plugin (1.3.0, optional) =====
--- IDLE registers as a Titan Panel plugin when Titan is present and
--- is completely untouched when it is not. Modelled on Titan's own
--- built-in plugins (TitanGold / TitanBag, Titan Panel Development
--- Team): a Combo-template button whose registry hands Titan
--- function references for the button text and the tooltip; Titan's
--- own handlers own the tooltip display, the right-click menu and
--- bar placement; our OnClick only adds "left-click toggles the
--- panel". Everything Titan-facing is pcall-guarded - a Titan
--- problem can never break IDLE, and 1.2.16 remains in the addons
--- folder if the experiment is scrapped.
-local TITAN_ID = "IdealDungeonLevel"
-local titanButton = nil
+IDLE.TogglePanel = TogglePanel
+
+-- ===== Titan Panel plugin =====
+-- The Titan-facing code lives in Titan.lua (family rule,
+-- 2026-12-15: Titan/LDB code in its own file, same folder, listed
+-- in the .toc - NOT load-on-demand). It pulls the core
+-- computations below through the shared IDLE table and publishes
+-- its refresh/create hooks back the same way. When Titan is
+-- absent it registers nothing and no code path runs.
 
 local function WindowEntries()
-  local lvl = UnitLevel("player") or 1
+  local lvl = DisplayLevel()
   local ready = {}
   for _, e in ipairs(DATA) do
     local rangeMax = tonumber(string.match(e[2], "(%d+)$"))
@@ -982,90 +1215,9 @@ local function NextOpenings(lvl)
   end
   return best, names
 end
+IDLE.WindowEntries = WindowEntries
+IDLE.NextOpenings = NextOpenings
 
-local function TitanButtonText()
-  local ready = WindowEntries()
-  return "IDLE: ", string.format("%d ready", #ready)
-end
-
-local function TitanTooltipText()
-  local ready, lvl = WindowEntries()
-  local lines = { string.format("Level %d", lvl) }
-  if #ready > 0 then
-    lines[#lines + 1] = "In the one-run window now:"
-    for _, n in ipairs(ready) do lines[#lines + 1] = "  " .. n end
-  else
-    lines[#lines + 1] = "Nothing in the one-run window right now."
-  end
-  local best, names = NextOpenings(lvl)
-  if best then
-    lines[#lines + 1] = string.format("Next openings at level %d:", best)
-    for _, n in ipairs(names) do lines[#lines + 1] = "  " .. n end
-  end
-  lines[#lines + 1] = " "
-  lines[#lines + 1] = "Click: open the IDLE panel"
-  return table.concat(lines, "\n")
-end
-
-RefreshTitan = function()
-  if titanButton and type(TitanPanelButton_UpdateButton) == "function" then
-    pcall(TitanPanelButton_UpdateButton, TITAN_ID)
-  end
-end
-
-local function CreateTitanButton()
-  if titanButton then return end
-  if type(TitanPanelButton_UpdateButton) ~= "function" then return end
-  local ok = pcall(function()
-    local f = CreateFrame("Frame", nil, UIParent)
-    local btn = CreateFrame("Button", "TitanPanel" .. TITAN_ID .. "Button", f, "TitanPanelComboTemplate")
-    btn:SetFrameStrata("FULLSCREEN")
-    local ver = nil
-    local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
-    if getMeta then
-      local ok2, v = pcall(getMeta, ADDON, "Version")
-      if ok2 and type(v) == "string" and v ~= "" then ver = v end
-    end
-    -- Icon: our own IdealEye.tga, not the game's LFG-Eye. The
-    -- game texture renders on the minimap button but Titan shows
-    -- its dotted placeholder for it (Jason's 1.3.0 live test) -
-    -- a purpose-drawn file in the addon folder is the known-good
-    -- path, same lesson as the seal.
-    btn.registry = {
-      id = TITAN_ID,
-      category = "Information",
-      version = ver or "",
-      menuText = "Ideal Dungeon Level",
-      tooltipTitle = "Ideal Dungeon Level Explorer",
-      tooltipTextFunction = TitanTooltipText,
-      buttonTextFunction = TitanButtonText,
-      icon = "Interface\\AddOns\\IdealDungeonLevelExplorer\\IdealEye",
-      iconWidth = 16,
-      notes = "One-run dungeon quest levels for WoW Forever. Click opens the panel.",
-      controlVariables = {
-        ShowIcon = true, ShowLabelText = true,
-        ShowColoredText = false, DisplayOnRightSide = true,
-      },
-      savedVariables = {
-        ShowIcon = 1, ShowLabelText = 1, DisplayOnRightSide = false,
-      },
-    }
-    btn:SetScript("OnShow", function(self)
-      if type(TitanPanelButton_OnShow) == "function" then
-        pcall(TitanPanelButton_OnShow, self)
-      end
-      RefreshTitan()
-    end)
-    btn:SetScript("OnClick", function(self, button)
-      if button == "LeftButton" then TogglePanel() end
-      if type(TitanPanelButton_OnClick) == "function" then
-        pcall(TitanPanelButton_OnClick, self, button)
-      end
-    end)
-    titanButton = btn
-  end)
-  if not ok then titanButton = nil end
-end
 
 local btn
 
@@ -1075,7 +1227,7 @@ local function CreateMinimapButton()
   btn:SetSize(32, 32)
   btn:SetFrameStrata("MEDIUM")
   btn:SetFrameLevel(8)
-  btn:RegisterForClicks("LeftButtonUp")
+  btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   btn:RegisterForDrag("LeftButton")
 
   local icon = btn:CreateTexture(nil, "BACKGROUND")
@@ -1091,7 +1243,7 @@ local function CreateMinimapButton()
   btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
   local function PlaceButton()
-    local angle = IdealDungeonLevelDB.angle
+    local angle = IdealDungeonLevelExplorerDB.angle
     if type(angle) ~= "number" then angle = 205 end
     local rad = math.rad(angle)
     -- 1.1.6 fix: the radius was a fixed 80, tuned for the classic
@@ -1107,7 +1259,16 @@ local function CreateMinimapButton()
     btn:SetPoint("CENTER", Minimap, "CENTER", x, y)
   end
 
-  btn:SetScript("OnDragStart", function(self) self.dragging = true end)
+  -- Drag guard (SOP section 15, IRS's dragMoved shape): a drag
+  -- that actually moved the button is not a click - the release
+  -- must not toggle the panel the player was only repositioning
+  -- the button around (IGUI's catch, 2026-12-19).
+  btn:SetScript("OnDragStart", function(self)
+    self.dragging = true
+    self.dragMoved = false
+    local sa = IdealDungeonLevelExplorerDB and IdealDungeonLevelExplorerDB.angle
+    self.dragStartAngle = (type(sa) == "number") and sa or nil
+  end)
   btn:SetScript("OnDragStop", function(self) self.dragging = false end)
   btn:SetScript("OnUpdate", function(self)
     if not self.dragging then return end
@@ -1115,23 +1276,60 @@ local function CreateMinimapButton()
     local cx, cy = GetCursorPosition()
     local scale = Minimap:GetEffectiveScale()
     cx, cy = cx / scale, cy / scale
-    if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
-    IdealDungeonLevelDB.angle = math.deg((math.atan2 or math.atan)(cy - my, cx - mx))
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    IdealDungeonLevelExplorerDB.angle = math.deg((math.atan2 or math.atan)(cy - my, cx - mx))
+    if self.dragStartAngle and math.abs(IdealDungeonLevelExplorerDB.angle - self.dragStartAngle) > 1 then
+      self.dragMoved = true
+    end
     PlaceButton()
   end)
-  btn:SetScript("OnClick", TogglePanel)
+  -- The minimap right-click menu (one-click rule / SOP section
+  -- 17, on IMOB's shipped UIDropDownMenu construction): Open
+  -- Panel and the Notify toggle - the same entries the Titan
+  -- menu carries. NO Hide entry (family ruling, 2026-12-19):
+  -- menus carry no hide at all; the panel's "Show minimap
+  -- button" tick is the only hide.
+  local minimapMenu
+  local function ToggleMinimapMenu()
+    if not minimapMenu then
+      minimapMenu = CreateFrame("Frame", "IdealDungeonLevelExplorerMinimapMenu", UIParent, "UIDropDownMenuTemplate")
+      UIDropDownMenu_Initialize(minimapMenu, function()
+        local info = UIDropDownMenu_CreateInfo()
+        info.text = "Open Panel"
+        info.notCheckable = true
+        info.func = function() TogglePanel() end
+        UIDropDownMenu_AddButton(info)
+        info = UIDropDownMenu_CreateInfo()
+        info.text = "Notify on level-up"
+        info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
+        info.func = function()
+          if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+          IdealDungeonLevelExplorerDB.notify = (IdealDungeonLevelExplorerDB.notify == false)
+          if panel and panel.notifyBox then panel.notifyBox:SetChecked(IdealDungeonLevelExplorerDB.notify) end
+          NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
+        end
+        UIDropDownMenu_AddButton(info)
+      end)
+    end
+    ToggleDropDownMenu(1, nil, minimapMenu, btn, 0, 0)
+  end
+  btn:SetScript("OnClick", function(self, button)
+    if self.dragMoved then self.dragMoved = false; return end
+    if button == "RightButton" then ToggleMinimapMenu() else TogglePanel() end
+  end)
   btn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:SetText("Ideal Dungeon Level Explorer", 1, 0.82, 0)
-    GameTooltip:AddLine("When to run each dungeon with every quest - and finish them all.", 1, 1, 1, true)
-    GameTooltip:AddLine("Click to open. Drag to move the button.", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("In the panel: click a dungeon to open it in Dungeon Journal; Shift+click marks it Done.", 0.7, 0.7, 0.7, true)
+    local ver = AddonVersion()
+    GameTooltip:SetText(ver ~= "" and ("IDLE " .. ver) or "IDLE", 1, 0.82, 0)
+    GameTooltip:AddLine("Left click: open the panel", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Left click and hold to drag", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Right click: menu", 0.7, 0.7, 0.7, true)
     GameTooltip:Show()
   end)
   btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   PlaceButton()
-  if type(IdealDungeonLevelDB) == "table" and IdealDungeonLevelDB.showMinimap == false then
+  if type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.showMinimap == false then
     btn:Hide()
   end
 end
@@ -1141,14 +1339,17 @@ loader:RegisterEvent("PLAYER_LOGIN")
 loader:RegisterEvent("PLAYER_LEVEL_UP")
 loader:SetScript("OnEvent", function(self, event, arg1)
   if event == "PLAYER_LOGIN" then
-    if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
     AnnounceUpdate()
-    if IdealDungeonLevelDB.notify == nil then IdealDungeonLevelDB.notify = true end
+    if IdealDungeonLevelExplorerDB.notify == nil then IdealDungeonLevelExplorerDB.notify = true end
     CreateMinimapButton()
-    CreateTitanButton()
+    if IDLE.CreateTitanButton then IDLE.CreateTitanButton() end
     CatchUpNotifications()
   elseif event == "PLAYER_LEVEL_UP" then
-    CheckLevelNotifications(arg1)
+    if type(arg1) == "number" and not IsSecret(arg1) then
+      carriedLevel = arg1
+    end
+    CheckLevelNotifications(carriedLevel)
     RefreshTitan()
     if panel and panel:IsShown() then RefreshRows() end
   end
@@ -1173,15 +1374,15 @@ SlashCmdList["IDEALDUNGEONLEVEL"] = function(msg)
   elseif string.find(msg, "test", 1, true) then
     TestNotifications()
   elseif string.find(msg, "notify", 1, true) then
-    if type(IdealDungeonLevelDB) ~= "table" then IdealDungeonLevelDB = {} end
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
     if string.find(msg, "off", 1, true) then
-      IdealDungeonLevelDB.notify = false
+      IdealDungeonLevelExplorerDB.notify = false
     elseif string.find(msg, "on", 1, true) then
-      IdealDungeonLevelDB.notify = true
+      IdealDungeonLevelExplorerDB.notify = true
     else
-      IdealDungeonLevelDB.notify = IdealDungeonLevelDB.notify == false
+      IdealDungeonLevelExplorerDB.notify = IdealDungeonLevelExplorerDB.notify == false
     end
-    NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelDB.notify and "ON" or "OFF"))
+    NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
   else
     TogglePanel()
   end

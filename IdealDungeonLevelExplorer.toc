@@ -1,11 +1,12 @@
 ## Interface: 16001
 ## Title: Ideal Dungeon Level Explorer
 ## Notes: One-and-done dungeon timing for WoW Forever — the level you can pick up ALL of a dungeon's quests, and the level you can realistically complete them all. Sorted by completion level.
-## Author: Rose (for Thaxtin)
-## Version: 1.6.7
+## Author: Thaxtin
+## Version: 1.1.0
 ## X-Curse-Project-ID: 1856049
 ## X-Wago-ID: j6jAW1NR
-## IconTexture: Interface\AddOns\IdealDungeonLevelExplorer\IdealEye
+## IconTexture: Interface\AddOns\IdealDungeonLevelExplorer\IdealSeal
 ## OptionalDeps: ForeverDungeonJournal, Titan
-## SavedVariables: IdealDungeonLevelDB
+## SavedVariables: IdealDungeonLevelExplorerDB, IdealDungeonLevelDB
 IdealDungeonLevelExplorer.lua
+Titan.lua

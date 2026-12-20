@@ -1,0 +1,17 @@
+# Changelog - Ideal Dungeon Level Explorer
+
+The single source for this addon's release notes. The in-game What's New tab and the store listings draw from the current entry here. This file carries the published line only: each release's changes since the one before it.
+
+## 1.1.0
+- **Titan tooltip name, once:** the Titan tooltip printed its name line twice (Titan renders the registered title itself, and the tooltip text repeated it); the name now appears once, at the top.
+- **Titan readout fix:** the Titan bar could sit on your old level right after a ding (it re-read your level and the re-read lagged); it now updates with the level the ding itself carried.
+- **Minimap right-click menu + drag guard:** the minimap button's right-click opens its own menu (Open Panel, Notify on level-up — no Hide entry; the panel tick is the only hide), its tooltip states its clicks grouped by button, and a drag that moved the button no longer fires its click.
+- **Footer:** the panel signature takes its final form — "An Ideal addon by Thaxtin — Ideal Dungeon Level Explorer (/idle)", width-limited to the panel.
+- **Text pages scroll inside their text:** the About and What's New pages could be scrolled far past the end of their words, until the text was lost off the top (the client does not limit the scroll offset on its own). Every scroll on those pages now stops at the last line, and both pages now start right under the tabs instead of leaving a gap above the text. The dungeon list never had either fault.
+- **Titan "Ideal" category assurance:** Titan pairs its two category lists by position when it builds the plugin menu; IDLE now guarantees its "Ideal" label and its filing key sit at the same position in both lists, and corrects its stored category in Titan's plugin record if anything left it filed elsewhere (Thaxtin's live catch: IDLE sat under Information with an Ideal heading present).
+- **Titan right-click menu:** the button's right-click menu opens now (Titan's current menu system needs a function the registry never carried), with an Open Panel entry that calls the same toggle as the left-click, above Titan's own standard options. The plugin also lives under the family "Ideal" heading in Titan's plugin menu, and its plugin-list name is the full addon name.
+- **Family panel standard:** the tabs live inside the panel in the house button kit with the gold active-tab underline; the dungeon list gains a visible scrollbar (it hides itself when the whole list fits); the About page is rebuilt in the family's spaced blocks with the data-verified line and the published family list; What's New is trimmed to post-publish entries with its Published line; the footer drops its description.
+- The AddOns list shows the coloured Ideal seal; the crimson pupil stays on the minimap button and the Titan readout. Settings now live under the full-name store (migrated automatically on first load).
+
+## 1.0.0
+- **First release — published December 6, 2026.** For every WoW Forever dungeon, the level you can pick up all of its quests, and the ideal level you can finish them all: the full table for both factions (read automatically from your character), level-up notices with a centre-screen banner, per-character Done marks, a Titan Panel readout, a hideable minimap button, and a click through to the Dungeon Journal. The icon is the crimson pupil — Blizzard's dungeon glyph is a pupil, not an eye — deep crimson with a gold ring, on the minimap button and the Titan readout.
