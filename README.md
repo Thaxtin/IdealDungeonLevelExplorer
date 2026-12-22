@@ -2,7 +2,7 @@
 
 **Status:** 1.2.0 — current version, for WoW Forever 1.60.1. Live on [CurseForge](https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer) · [Wago](https://addons.wago.io/addons/ideal-dungeon-level-explorer) · [WoWInterface](https://www.wowinterface.com/downloads/info27403-IdealDungeonLevelExplorer.html).
 
-**Run every dungeon once — with every quest in your log.**
+**One and done, no quest left behind.**
 
 Ideal Dungeon Level Explorer is a lightweight reference built specifically for WoW Forever — not a port of anything. It works out of the box on sensible defaults: install it, and it is already doing its job.
 
@@ -41,7 +41,7 @@ Every Ideal addon by Thaxtin: https://www.curseforge.com/members/IdealThaxtin
 
 - **Ideal Reminder System (IRS)** — Buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.
 - **Ideal Monster Observation Bank (IMOB)** — Quietly learns the truth about WoW Forever mobs — what they cast, what they drop, and whether they run — from real fights, and banks it for your tooltips.
-- **Ideal Gold Overview, Live Display (IGOLD)** — Your gold, day by day: today's net, yesterday, this week and this month, every character's balance and the all-characters total.
+- **Ideal Gold Overview, Live Display (IGOLD)** — Goblin-grade accounting. Today's net, yesterday, this week and this month, every character's balance and the all-characters total.
 - **Ideal One-Click Purveyor, Evaluator & Net (IOPEN)** — Shows whether the profession items in your bags are worth more disenchanted or sold — labelled prices on every bag tooltip, and one click to process them.
 
 ## Bug Report Template
