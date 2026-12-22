@@ -1,43 +1,53 @@
-# Ideal Dungeon Level Explorer (IDLE) — WoW Forever
+# Ideal Dungeon Level Explorer
 
-**Status:** Published on CurseForge and Wago (v1.1.0 live).
+**Status:** Published — v1.1.0 live on [CurseForge](https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer), [Wago](https://addons.wago.io/addons/ideal-dungeon-level-explorer) and [WoWInterface](https://www.wowinterface.com/downloads/info27403-IdealDungeonLevelExplorer.html).
 
-**Holding pen:** Ruins of Lordaeron pickup level (15 vs 16) - the shipped 16 stands until a level-15 character can test the quest pickup in game.
+**Run every dungeon once — with every quest in your log.**
 
-A super lightweight in-game reference: for every dungeon, the level you can pick up **all** of its quests, and the level you can realistically **complete** them all — so you can run each dungeon once, with every quest, at the right level. No quest lists, no libraries, no dependencies.
+Ideal Dungeon Level Explorer is a lightweight reference built specifically for WoW Forever — not a port of anything. It works out of the box on sensible defaults: install it, and it is already doing its job.
 
-Author: Rose (for Thaxtin)
+### Description
 
-License: MIT License — Copyright (c) 2026 Thaxtin (see the LICENSE file).
+#### What it does
 
-The panel carries the IDEAL seal as a faint gold watermark — the maker's mark shared across the Ideal addon family (art: `IdealMark.tga`, drawn for the family). In game, the panel's title carries the running version (read live from the addon, so it never goes stale), and its footer credits Thaxtin and points to the other Ideal addon, Ideal Reminder System.
+For every dungeon in WoW Forever, IDLE tells you the two levels that matter: the level you can pick up all of its quests, and the ideal level you can finish them all. Wait for the right level, run the dungeon once, and never go back because a quest chain turned up two levels later.
 
-## Use
-- Click the crimson pupil button on the minimap (drag it to move it), or type `/idle`.
-- Inside the panel, one controls line sits just below the legend, before the list: **Click a row: Dungeon Journal | Shift+click: mark Done**, with the **Notify on level-up** checkbox on the same line at the left, and the instruction text centred beside it.
-- **Titan Panel plugin (1.3.0, optional):** if Titan Panel is installed, IDLE also appears on the bar — crimson pupil icon, "IDLE: N ready" — with a hover tooltip listing what's in your one-run window now and what opens next, and click-to-open for the panel. Fully guarded: without Titan, IDLE works exactly as before, and Titan is only an OptionalDep.
-- Release notes live in [CHANGELOG.md](CHANGELOG.md).
-- Each row sits on a translucent coloured bar showing its state against your character's level: **red** = not ready yet, **gold** = you can pick up all the quests but you are not high enough to finish them all yet, **green** = ideal dungeon level (the window to finish everything in one run), **grey** = you have outleveled this dungeon, **blue** = completed (marked done). A legend with the five colours sits at the top of the panel, under the title.
-- Every Pick up level is filled and verified — there are no TBDs left (see Data).
+#### Features
 
-## Install
-1. Unzip so the `IdealDungeonLevelExplorer` folder sits in `World of Warcraft/_forever_/Interface/AddOns/`
-2. Make sure `IdealDungeonLevelExplorer/IdealDungeonLevelExplorer.toc` is in that folder.
-3. In game: AddOns list → enable **Ideal Dungeon Level Explorer**. It loads only on WoW Forever (interface 16001).
+- **Pick up ALL** — the level at which you can pick up every quest a dungeon has for your faction
+- **Complete ALL** — the ideal level you can finish them all
+- Both factions covered — the panel, the level-up notices and the Titan plugin all read your character's faction themselves; no button, no toggle, no setting
+- Level-up notifications the moment a dungeon's pickup or ideal level opens, with a tick in the panel to silence them
+- Shift+click a row to mark a dungeon Done, per character; Done dungeons stop counting and stop notifying
+- Click a row to open that dungeon in the Dungeon Journal addon, if you have it
+- Optional Titan Panel plugin — "IDLE: N ready" on your bar, with a tooltip showing what's in your window now and what opens next
+- A minimap button (drag it where you like, or hide it from the panel) and one slash command: /idle
 
-## Data
-Both factions' quest sets, fully re-audited Dec 3, 2026: pickup levels from the Forever game database (WoWSoD / Wowhead Forever), cross-checked against Exehn's ForeverDungeonJournal data and QuestieDB, with Wowhead's published At Level scale for the complete-all column. (One earlier source, ByteTavern, was retired during the audit after producing several wrong numbers.) Rows are hand-ordered so the complete-all column climbs steadily. Level-60 endgame chain quests (Dungeon Set 2, Ahn'Qiraj scepter, Quel'Serrar), class-only quests, and attunements are excluded from the pickup numbers. Maintained monthly: sources are re-checked and the version bumped when numbers change.
+#### How it works
 
-## Reporting a problem
+One small panel, sorted by completion level. Each row sits on a coloured bar showing the dungeon's state against your level: red — not ready yet · gold — you can pick up all the quests but can't finish them all yet · green — the ideal level · grey — outleveled · blue — marked Done. Dungeons your faction has no quests for say so plainly ("no Horde quests" / "no Ally quests").
 
-```
+Example: Wailing Caverns — at level 15 you can pick up all of its quests; at 19, its ideal level, you can finish them all in one run. IDLE tracks that window for every dungeon, for your character, as you level.
+
+The numbers are the game's own Forever quest data, cross-checked against Forever sources and audited end to end — both factions, every dungeon — in December 2026. A handful of Complete ALL figures, the four Scarlet Monastery wings, are judgement calls on the same pattern the rest of the table follows, because no source publishes a per-wing figure. If you find a number that disagrees with the live game, the live game wins — tell us in the Comments.
+
+IDLE has no dependencies and tracks no quests — it answers one question: when to run each dungeon so one run covers every quest. If you run Titan Panel, the plugin appears on its own; without Titan, IDLE is complete as it stands. The Dungeon Journal click is the same — there if you have it, never required. Level-60 endgame chains, class-only quests and attunements are excluded from the pickup numbers.
+
+To install: unzip so the `IdealDungeonLevelExplorer` folder sits in `World of Warcraft/_forever_/Interface/AddOns/` — the folder name must be exactly `IdealDungeonLevelExplorer`. The CurseForge app handles this for you. Upgrading is automatic: your Done marks and settings carry over on their own.
+
+### The Ideal Family
+
+Every Ideal addon by Thaxtin: https://www.curseforge.com/members/IdealThaxtin
+
+- **Ideal Reminder System (IRS)** — Buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.
+- **Ideal Monster Observation Bank (IMOB)** — Quietly learns the truth about WoW Forever mobs — what they cast, what they drop, and whether they run — from real fights, and banks it for your tooltips.
+- **Ideal Gold Overview, Live Display (IGOLD)** — Your gold, day by day: today's net, yesterday, this week and this month, every character's balance and the all-characters total.
+- **Ideal One-Click Purveyor, Evaluator & Net (IOPEN)** — Shows whether the profession items in your bags are worth more disenchanted or sold — labelled prices on every bag tooltip, and one click to process them.
+
+### Bug Report Template
+
 Reporting a problem? Copy this and fill it in — and post it in CurseForge Comments:
 Version:
 What happened:
 What you expected instead:
 Screenshot or error text, if you have it:
-Dungeon:
-Your faction and level:
-What IDLE shows vs. what the game showed you:
-A screenshot settles most number questions fast — the live game always wins.
-```

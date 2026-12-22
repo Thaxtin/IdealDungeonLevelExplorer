@@ -82,17 +82,57 @@ local _, IDLE = ...
 IDLE = IDLE or {}
 IDLE.AddonName = ADDON
 
+-- Test-build log (house rule, 2026-12-14): non-shipping builds
+-- keep quiet diagnostic notes - anomalies only, capped, living in
+-- the addon's own store so they ride the logout upload. Stripped
+-- whole from shipping builds.
+local TEST_BUILD = false
+local LOG_CAP = 20
+local function LogAnomaly(msg)
+  if not TEST_BUILD then return end
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then return end
+  local log = IdealDungeonLevelExplorerDB.testLog
+  if type(log) ~= "table" then log = {} IdealDungeonLevelExplorerDB.testLog = log end
+  log[#log + 1] = msg
+  while #log > LOG_CAP do table.remove(log, 1) end
+end
+IDLE.LogAnomaly = LogAnomaly
+
 -- 1.6.8 (house Rule 6): the settings store carries the full name.
--- One-time migration: if the new store does not exist yet and the
--- old one holds data, the old table moves across before anything
--- else reads it. The .toc declares both globals for this release
--- only; a later build drops the old declaration.
+-- 1.2.0: the migration is a MERGE, not an assign-if-absent. The
+-- 1.1.0 form only copied when the new store did not exist at all;
+-- on Thaxtin's rig the -T and live builds share both global names,
+-- and the new store reached his file as a partial table first, so
+-- the copy never ran and his Done marks stayed behind in the old
+-- store (live miss, caught from his 2026-12-20 SavedVariables).
+-- Now: any key the old store holds that the new one lacks copies
+-- across on load, doneByChar deep-copied; keys the new store
+-- already holds are never overwritten. The .toc keeps declaring
+-- both globals until this has shipped.
 local function MigrateStore()
   if type(IdealDungeonLevelExplorerDB) ~= "table" then
-    if type(IdealDungeonLevelDB) == "table" then
-      IdealDungeonLevelExplorerDB = IdealDungeonLevelDB
-    else
-      IdealDungeonLevelExplorerDB = {}
+    IdealDungeonLevelExplorerDB = {}
+  end
+  if type(IdealDungeonLevelDB) ~= "table" then return end
+  local new, old = IdealDungeonLevelExplorerDB, IdealDungeonLevelDB
+  for k, v in pairs(old) do
+    if new[k] == nil then
+      if k == "doneByChar" and type(v) == "table" then
+        local copy = {}
+        for ck, marks in pairs(v) do
+          if type(marks) == "table" then
+            local m = {}
+            for d, on in pairs(marks) do m[d] = on end
+            copy[ck] = m
+          else
+            copy[ck] = marks
+          end
+        end
+        new.doneByChar = copy
+        LogAnomaly("store-merge: doneByChar copied from the legacy store")
+      else
+        new[k] = v
+      end
     end
   end
 end
@@ -219,20 +259,63 @@ if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB
 
 local ROW_H   = 16
 local VISIBLE = 22
-local COL = { name = 10, range = 248, pickup = 328, complete = 438 }
+local COL = { name = 10, lc = 210, range = 248, pickup = 328, complete = 438 }
 local panel, rows = nil, {}
 local scrollOffset = 0
 
 -- Completed marks are per character: DB.doneByChar[charKey][dungeon].
-local function CharKey()
-  local name = UnitName and UnitName("player")
-  if type(name) ~= "string" or IsSecret(name) then
-    name = "Unknown"
+-- 1.2.0 (HQ family check, IMAGE's catch, 2026-12-19): on Forever,
+-- UnitName returns the surname as its SECOND value; a single-value
+-- read silently drops it. The key now joins both returns, so two
+-- characters who share a first name but not a surname no longer
+-- share one Done set.
+local function FullName()
+  if not UnitName then return nil end
+  local first, surname = UnitName("player")
+  if type(first) ~= "string" or IsSecret(first) then return nil end
+  if type(surname) == "string" and not IsSecret(surname) and surname ~= "" then
+    return first .. " " .. surname
   end
+  return first
+end
+local function FirstName()
+  if not UnitName then return nil end
+  local first = UnitName("player")
+  if type(first) ~= "string" or IsSecret(first) then return nil end
+  return first
+end
+local function KeyFor(name)
+  if type(name) ~= "string" or name == "" then name = "Unknown" end
   local realm = (GetRealmName and GetRealmName()) or ""
   if type(realm) ~= "string" or IsSecret(realm) then realm = "" end
   return realm ~= "" and (name .. "-" .. realm) or name
 end
+local function CharKey()
+  return KeyFor(FullName())
+end
+IDLE.CharKey = CharKey
+
+-- One-time key migration (1.2.0): marks banked under the old
+-- first-name-only key copy across to the full-name key, so the
+-- surname fix does not strand them. A copy, not a move - the old
+-- key stays, harmless. Runs at PLAYER_LOGIN, before anything
+-- reads the marks.
+local function MigrateCharKey()
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then return end
+  local byChar = IdealDungeonLevelExplorerDB.doneByChar
+  if type(byChar) ~= "table" then return end
+  local full = FullName()
+  if not full then return end
+  local fullKey, firstKey = KeyFor(full), KeyFor(FirstName())
+  if fullKey == firstKey then return end
+  if type(byChar[firstKey]) == "table" and byChar[fullKey] == nil then
+    local copy = {}
+    for d, on in pairs(byChar[firstKey]) do copy[d] = on end
+    byChar[fullKey] = copy
+    LogAnomaly("key-migration: Done marks copied to the full-name key")
+  end
+end
+IDLE.MigrateCharKey = MigrateCharKey
 
 local function IsDone(entry)
   if type(IdealDungeonLevelExplorerDB) ~= "table" then return false end
@@ -274,44 +357,353 @@ local function RowColor(entry)
   end
 end
 
+local NextOpenings  -- forward: defined with the Titan helpers below
+
+-- ===== Legacy Challenges read (1.3.0, Thaxtin's package) =====
+-- The Legacy Challenges are achievements under the hood. The scan
+-- follows ForeverDungeonJournal's RPGMode mechanism (its Find /
+-- Read / Criteria / Match, read at this desk 2026-12-20): walk
+-- every achievement category, call an achievement a Legacy
+-- challenge when at least 3 of its criteria match dungeon names
+-- and at least 60% of them do, and read each criterion's done
+-- flag. The challenge TITLE carries the tier (Novice / Experienced
+-- / Master Spelunker -> LC1 / LC2 / LC3), so nothing is authored
+-- and nothing goes stale. DISPLAY ONLY: this read never writes a
+-- Done mark - Legacy completion is account-wide, IDLE's Done is
+-- per character (Thaxtin's ruling, 2026-12-20). Until the read
+-- lands, rows simply show no tag - never a wrong tag.
+local legacyByDungeon = {}   -- [dungeon name] = { tier = n|nil, done = bool }
+local legacyChallenges = {}  -- { { title, tier, rows = { { text, done, dungeons } } } }
+local legacyDisplay = {}     -- the Legacy view's flattened display list
+local legacyLoaded = false
+
+local function LegacyNorm(text)
+  if type(text) ~= "string" or IsSecret(text) then return "" end
+  text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
+  local first, rest = text:match("^%s*(%S+)%s+(.+)$")
+  if first == "the" and rest then text = rest end
+  text = text:gsub("^%s*l'", "")
+  return (text:gsub("[%s%p]", ""))
+end
+
+local legacyIndex
+local function BuildLegacyIndex()
+  if legacyIndex then return end
+  legacyIndex = {}
+  local function put(key, name)
+    if key == nil or key == "" then return end
+    if legacyIndex[key] == nil then legacyIndex[key] = name
+    elseif legacyIndex[key] ~= name then legacyIndex[key] = false end
+  end
+  for _, e in ipairs(DATA) do
+    put(LegacyNorm(e[1]), e[1])
+    local wing = e[1]:match("%-%s*(.+)$")
+    if wing then put(LegacyNorm(wing), e[1]) end
+  end
+end
+
+local function LegacyMatchOne(text)
+  BuildLegacyIndex()
+  local key = LegacyNorm(text)
+  if key == "" then return nil end
+  local hit = legacyIndex[key]
+  if hit then return hit end
+  if hit == false then return nil end
+  local found, count = nil, 0
+  for k, name in pairs(legacyIndex) do
+    if name and #k >= 4 and key:find(k, 1, true) then
+      if found ~= name then found, count = name, count + 1 end
+    end
+  end
+  if count == 1 then return found end
+  return nil
+end
+
+-- A criterion can name one dungeon, none, or - the either/or slot
+-- ("Ragefire Chasm or Hall of Thanes") - two. Returns the list of
+-- dungeons it speaks for (possibly empty).
+local function LegacyMatchCriterion(text)
+  if type(text) ~= "string" then return {} end
+  if text:find("%s+[Oo]r%s+") then
+    local out, seen = {}, {}
+    local rest = text
+    while true do
+      local s, e = rest:find("%s+[Oo]r%s+")
+      local side = s and rest:sub(1, s - 1) or rest
+      local name = LegacyMatchOne(side)
+      if name and not seen[name] then seen[name] = true out[#out + 1] = name end
+      if not s then break end
+      rest = rest:sub(e + 1)
+    end
+    if #out > 0 then return out end
+  end
+  local one = LegacyMatchOne(text)
+  if one then return { one } end
+  return {}
+end
+
+local function LegacyCriteria(id)
+  local out = {}
+  local ok, count = pcall(GetAchievementNumCriteria, id)
+  if not ok or type(count) ~= "number" then return out end
+  for j = 1, count do
+    local okC, text, _, done = pcall(GetAchievementCriteriaInfo, id, j)
+    if okC and type(text) == "string" and not IsSecret(text) then
+      out[#out + 1] = { text = text, done = done == true }
+    end
+  end
+  return out
+end
+
+local function LegacyTierOf(title)
+  if type(title) ~= "string" then return nil end
+  if title:find("Novice", 1, true) then return 1 end
+  if title:find("Experienced", 1, true) then return 2 end
+  if title:find("Master", 1, true) then return 3 end
+  return nil
+end
+
+local function LegacyScan()
+  if type(GetCategoryList) ~= "function" or type(GetAchievementInfo) ~= "function"
+    or type(GetCategoryNumAchievements) ~= "function"
+    or type(GetAchievementNumCriteria) ~= "function"
+    or type(GetAchievementCriteriaInfo) ~= "function" then
+    return false
+  end
+  local challenges = {}
+  local okL, cats = pcall(GetCategoryList)
+  if not okL or type(cats) ~= "table" then return false end
+  for _, cat in ipairs(cats) do
+    local okN, n = pcall(GetCategoryNumAchievements, cat, true)
+    for i = 1, (okN and tonumber(n) or 0) do
+      local okA, id, title = pcall(GetAchievementInfo, cat, i)
+      if okA and id and type(title) == "string" and not IsSecret(title) then
+        local crits = LegacyCriteria(id)
+        local matched, rows = 0, {}
+        for _, c in ipairs(crits) do
+          local dungeons = LegacyMatchCriterion(c.text)
+          if #dungeons > 0 then matched = matched + 1 end
+          rows[#rows + 1] = { text = c.text, done = c.done, dungeons = dungeons }
+        end
+        if #crits > 0 and matched >= 3 and matched >= #crits * 0.6 then
+          challenges[#challenges + 1] = { title = title, tier = LegacyTierOf(title), rows = rows }
+        end
+      end
+    end
+  end
+  if #challenges == 0 then return false end
+  legacyChallenges = challenges
+  legacyByDungeon = {}
+  for _, ch in ipairs(challenges) do
+    for _, r in ipairs(ch.rows) do
+      for _, name in ipairs(r.dungeons) do
+        legacyByDungeon[name] = { tier = ch.tier, done = r.done }
+      end
+    end
+  end
+  legacyLoaded = true
+  LogAnomaly("legacy-scan: " .. #challenges .. " challenges read")
+  if IDLE.RefreshRows then IDLE.RefreshRows() end
+  return true
+end
+IDLE.LegacyScan = LegacyScan
+IDLE.LegacyInfo = function() return legacyByDungeon, legacyChallenges, legacyLoaded end
+
+local legacyScanTries = 0
+local function LegacySchedule(delay)
+  if legacyLoaded then return end
+  if C_Timer and C_Timer.After then
+    C_Timer.After(delay, function()
+      if legacyLoaded then return end
+      if not LegacyScan() then
+        legacyScanTries = legacyScanTries + 1
+        if legacyScanTries <= 6 then LegacySchedule(10) end
+      end
+    end)
+  else
+    LegacyScan()
+  end
+end
+local legacyWatch = CreateFrame("Frame")
+for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "RECEIVED_ACHIEVEMENT_LIST",
+  "CRITERIA_UPDATE", "CRITERIA_EARNED", "ACHIEVEMENT_EARNED" }) do
+  pcall(legacyWatch.RegisterEvent, legacyWatch, ev)
+end
+legacyWatch:SetScript("OnEvent", function(_, event)
+  if event == "PLAYER_ENTERING_WORLD" then
+    legacyScanTries = 0
+    LegacySchedule(3)
+  else
+    LegacySchedule(1)
+  end
+end)
+
+-- The Legacy view's display list: a gold header row per challenge,
+-- then its criteria as the game words them.
+local function BuildLegacyDisplay()
+  local list = {}
+  for _, ch in ipairs(legacyChallenges) do
+    list[#list + 1] = { kind = "header", title = ch.title, tier = ch.tier }
+    for _, r in ipairs(ch.rows) do
+      list[#list + 1] = { kind = "crit", text = r.text, done = r.done,
+        dungeons = r.dungeons, tier = ch.tier }
+    end
+  end
+  legacyDisplay = list
+end
+
+-- Closing soonest (1.3.0): among the dungeons in the one-run
+-- window, the one(s) whose window closes first - smallest range
+-- maximum, ties share the marker.
+local function ClosingSoon(lvl)
+  local best, set = nil, {}
+  for _, e in ipairs(DATA) do
+    local rangeMax = tonumber(string.match(e[2], "(%d+)$"))
+    if rangeMax and not IsDone(e) and lvl >= CompleteOf(e) and lvl <= rangeMax then
+      if not best or rangeMax < best then best, set = rangeMax, { [e[1]] = true }
+      elseif rangeMax == best then set[e[1]] = true end
+    end
+  end
+  return set
+end
+IDLE.ClosingSoon = ClosingSoon
+
 local function RefreshRows()
   if not panel then return end
+  local lvl = DisplayLevel()
+  local legacyMode = panel.viewMode == "legacy"
+  if legacyMode then BuildLegacyDisplay() end
   if panel.status then
-    local lvl = DisplayLevel()
-    local ready = 0
-    for _, e in ipairs(DATA) do
-      local rangeMax = tonumber(string.match(e[2], "(%d+)$"))
-      if not IsDone(e) and lvl >= CompleteOf(e) and not (rangeMax and lvl > rangeMax) then ready = ready + 1 end
+    if legacyMode then
+      local done, total = 0, 0
+      for _, ch in ipairs(legacyChallenges) do
+        for _, r in ipairs(ch.rows) do
+          total = total + 1
+          if r.done then done = done + 1 end
+        end
+      end
+      panel.status:SetText(string.format("Legacy Challenges: %d of %d complete (account-wide)", done, total))
+    else
+      local ready = 0
+      for _, e in ipairs(DATA) do
+        local rangeMax = tonumber(string.match(e[2], "(%d+)$"))
+        if not IsDone(e) and lvl >= CompleteOf(e) and not (rangeMax and lvl > rangeMax) then ready = ready + 1 end
+      end
+      panel.status:SetText(string.format("At level %d, %d dungeon%s in the one-run window right now", lvl, ready, ready == 1 and " is" or "s are"))
     end
-    panel.status:SetText(string.format("At level %d, %d dungeon%s in the one-run window right now", lvl, ready, ready == 1 and " is" or "s are"))
   end
+  if panel.nextChange then
+    if legacyMode then
+      panel.nextChange:SetText("")
+    else
+      local best, names = NextOpenings(lvl)
+      if best then
+        local shown = {}
+        for i = 1, math.min(3, #names) do shown[i] = names[i] end
+        local text = table.concat(shown, ", ")
+        if #names > 3 then text = text .. string.format(" +%d more", #names - 3) end
+        panel.nextChange:SetText(string.format("Next change at level %d: %s", best, text))
+      else
+        panel.nextChange:SetText("No further changes - every dungeon's levels are open")
+      end
+    end
+  end
+  if panel.allToggle and panel.legacyToggle then
+    panel.allToggle.label:SetTextColor(legacyMode and 0.70 or 1, legacyMode and 0.64 or 0.87, legacyMode and 0.55 or 0.60)
+    panel.legacyToggle.label:SetTextColor(legacyMode and 1 or 0.70, legacyMode and 0.87 or 0.64, legacyMode and 0.60 or 0.55)
+    if legacyMode then panel.allToggle.underline:Hide() panel.legacyToggle.underline:Show()
+    else panel.allToggle.underline:Show() panel.legacyToggle.underline:Hide() end
+  end
+  local closing = legacyMode and {} or ClosingSoon(lvl)
   local offset = scrollOffset
   for i = 1, VISIBLE do
     local row = rows[i]
-    local entry = DATA[offset + i]
-    if entry then
-      row.entry = entry
-      local r, g, b = RowColor(entry)
-      -- 1.2.1: the status colour is a translucent bar behind the row,
-      -- not the text itself. Text stays light on the dark background
-      -- on every row, so it reads cleanly whatever colour the bar
-      -- behind it is. Even rows get a
-      -- slightly deeper wash so adjacent rows still separate.
-      local alpha = (math.fmod(offset + i, 2) == 0) and 0.38 or 0.26
-      row.shade:SetColorTexture(r, g, b, alpha)
-      row.shade:Show()
-      row.name:SetText(IsDone(entry) and (entry[1] .. " - Done") or entry[1])
-      row.name:SetTextColor(0.95, 0.93, 0.88)
-      row.range:SetText(entry[2]);    row.range:SetTextColor(0.88, 0.86, 0.80)
-      row.pickup:SetText(PickupDisplayOf(entry)); row.pickup:SetTextColor(0.88, 0.86, 0.80)
-      row.complete:SetText(CompleteOf(entry));    row.complete:SetTextColor(1, 1, 1)
-      row:Show()
+    if legacyMode then
+      local item = legacyDisplay[offset + i]
+      if item then
+        row:Show()
+        if item.kind == "header" then
+          row.entry = nil
+          row.shade:SetColorTexture(0.85, 0.65, 0.25, 0.10)
+          row.shade:Show()
+          row.name:SetText(item.title)
+          row.name:SetTextColor(1, 0.82, 0.35)
+          row.lc:SetText(item.tier and ("LC" .. item.tier) or "")
+          row.lc:SetTextColor(1, 0.82, 0.35)
+          row.range:SetText(""); row.pickup:SetText(""); row.complete:SetText("")
+        else
+          local entry = nil
+          if #item.dungeons == 1 then
+            for _, e in ipairs(DATA) do if e[1] == item.dungeons[1] then entry = e break end end
+          end
+          row.entry = entry
+          -- Legacy view rows carry NO dungeon-list status shading
+          -- (Thaxtin's call, 2026-12-20): the borrowed colours
+          -- answered the other view's question and Razorfen Downs'
+          -- blue could be misread as Legacy-complete. The only
+          -- signals here are the Legacy ones - "- Done" in words
+          -- and the lit tag. Plain alternating shade for all rows.
+          local alpha = (math.fmod(offset + i, 2) == 0) and 0.38 or 0.26
+          row.shade:SetColorTexture(0.5, 0.5, 0.5, alpha * 0.5)
+          row.shade:Show()
+          row.name:SetText(item.text)  -- no "- Done" suffix (Thaxtin, 2026-12-20): the lit LC tag carries completion here, and the bottom line says so
+          row.name:SetTextColor(0.95, 0.93, 0.88)
+          if item.tier then
+            row.lc:SetText("LC" .. item.tier)
+            if item.done then row.lc:SetTextColor(1, 0.82, 0.35)
+            else row.lc:SetTextColor(0.38, 0.36, 0.33) end
+          else
+            row.lc:SetText("")
+          end
+          if entry then
+            row.range:SetText(entry[2]);    row.range:SetTextColor(0.88, 0.86, 0.80)
+            row.pickup:SetText(PickupDisplayOf(entry)); row.pickup:SetTextColor(0.88, 0.86, 0.80)
+            row.complete:SetText(CompleteOf(entry));    row.complete:SetTextColor(1, 1, 1)
+          else
+            row.range:SetText(""); row.pickup:SetText(""); row.complete:SetText("")
+          end
+        end
+      else
+        row.entry = nil
+        row:Hide()
+      end
     else
-      row.entry = nil
-      row:Hide()
+      local entry = DATA[offset + i]
+      if entry then
+        row.entry = entry
+        local r, g, b = RowColor(entry)
+        -- 1.2.1: the status colour is a translucent bar behind the row,
+        -- not the text itself. Text stays light on the dark background
+        -- on every row, so it reads cleanly whatever colour the bar
+        -- behind it is. Even rows get a
+        -- slightly deeper wash so adjacent rows still separate.
+        local alpha = (math.fmod(offset + i, 2) == 0) and 0.38 or 0.26
+        row.shade:SetColorTexture(r, g, b, alpha)
+        row.shade:Show()
+        local nm = entry[1]  -- no "- Done" suffix (Thaxtin, 2026-12-20): the blue row and the legend's Completed chip carry it; the bottom line states the shift+click in the same word
+        if closing[entry[1]] then nm = "|cffffd200»|r " .. nm .. " |cffffd200«|r" end
+        row.name:SetText(nm)
+        row.name:SetTextColor(0.95, 0.93, 0.88)
+        local li = legacyByDungeon[entry[1]]
+        if li and li.tier then
+          row.lc:SetText("LC" .. li.tier)
+          if li.done then row.lc:SetTextColor(1, 0.82, 0.35)
+          else row.lc:SetTextColor(0.38, 0.36, 0.33) end
+        else
+          row.lc:SetText("")
+        end
+        row.range:SetText(entry[2]);    row.range:SetTextColor(0.88, 0.86, 0.80)
+        row.pickup:SetText(PickupDisplayOf(entry)); row.pickup:SetTextColor(0.88, 0.86, 0.80)
+        row.complete:SetText(CompleteOf(entry));    row.complete:SetTextColor(1, 1, 1)
+        row:Show()
+      else
+        row.entry = nil
+        row:Hide()
+      end
     end
   end
 end
+IDLE.RefreshRows = RefreshRows
 
 -- 1.2.2 notifications: when you ding the exact level a dungeon's
 -- pickup-all or complete-all opens up, say so once - in chat (so it
@@ -383,37 +775,35 @@ local function CheckLevelNotifications(newLevel)
   if IdealDungeonLevelExplorerDB.notify == false then return end
   local lvl = newLevel or DisplayLevel()
   IdealDungeonLevelExplorerDB.lastAnnouncedLevel = lvl
+  -- Chat announcements deleted whole (Thaxtin, 2026-12-21): the
+  -- ding notice is the banner and the sound, nothing prints to
+  -- general chat. The Legacy flag rides the ideal banner.
   local pickup, ideal = OpeningsAt(lvl)
   if #pickup > 0 then
-    local names = table.concat(pickup, ", ")
-    NotifyChat("|cff33ff99IDLE:|r You can now pick up ALL quests for: " .. names)
-    NotifyCenter("IDLE: all quests now available for " .. names)
+    NotifyCenter("IDLE: all quests now available for " .. table.concat(pickup, ", "))
   end
   if #ideal > 0 then
-    local names = table.concat(ideal, ", ")
-    NotifyChat("|cff33ff99IDLE:|r Ideal level - one run, every quest: " .. names)
-    NotifyCenter("IDLE: ideal level for " .. names)
+    -- The Legacy flag: when a ding brings a Legacy dungeon into
+    -- the window and the account has not completed it, the banner
+    -- says so. Silent until the achievement read has landed:
+    -- never a wrong flag, never a flag for a dungeon complete.
+    local flagged = {}
+    if legacyLoaded then
+      for _, name in ipairs(ideal) do
+        local li = legacyByDungeon[name]
+        if li and li.tier and not li.done then
+          flagged[#flagged + 1] = name .. " (LC" .. li.tier .. ")"
+        end
+      end
+    end
+    local text = "IDLE: ideal level for " .. table.concat(ideal, ", ")
+    if #flagged > 0 then
+      text = text .. " - Legacy: " .. table.concat(flagged, ", ")
+        .. (#flagged == 1 and " is" or " are") .. " now in your window"
+    end
+    NotifyCenter(text)
   end
   if #pickup > 0 or #ideal > 0 then NotifySound() end
-end
-
--- Login catch-up (1.2.13): if a level was dinged but its announcement
--- was never recorded (missed, or the addon was updated in between),
--- say it once in chat at login instead of losing it forever.
-local function CatchUpNotifications()
-  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
-  if IdealDungeonLevelExplorerDB.notify == false then return end
-  local lvl = DisplayLevel()
-  if IdealDungeonLevelExplorerDB.lastAnnouncedLevel == lvl then return end
-  local pickup, ideal = OpeningsAt(lvl)
-  if #pickup == 0 and #ideal == 0 then return end
-  IdealDungeonLevelExplorerDB.lastAnnouncedLevel = lvl
-  if #pickup > 0 then
-    NotifyChat("|cff33ff99IDLE:|r At level " .. lvl .. " you can pick up ALL quests for: " .. table.concat(pickup, ", "))
-  end
-  if #ideal > 0 then
-    NotifyChat("|cff33ff99IDLE:|r At level " .. lvl .. " you are at the ideal level for: " .. table.concat(ideal, ", "))
-  end
 end
 
 -- 1.6.0: What's New entries (house rule 17) - newest first, capped
@@ -421,16 +811,17 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.2.0", "New: the dungeon list now carries a Legacy column - LC1, LC2, LC3 for the Legacy Challenge tiers, read from the game itself, and a tag lights up when your account's Legacy Challenges show that dungeon complete. An All / Legacy toggle on the legend row swaps the list to the Legacy view: every challenge with its dungeons and checkmarks, and IDLE's levels beside them. A Legacy Challenges button beside the Dungeons tab opens the game's own Legacy window - the Titan and minimap buttons open it too, with a middle click. The panel also names the next level where the list changes, the window dungeon that closes soonest is bracketed » like this «, and a level-up notice flags a Legacy dungeon entering your window. Level-up notices are banner and sound only now - nothing prints to your chat. Fixed: Done marks from before the settings-store move now carry across on their own, and your marks are kept under your character's full name, surname included." },
   { "1.1.0", "Fixed: the Titan readout could sit on your old level right after a ding - it now updates with the level you just gained. The Titan button's right-click menu opens now, the tabs live inside the panel in the family style, and the AddOns list shows the Ideal seal; the crimson pupil stays on the minimap button and the Titan readout. The minimap button also gains a right-click menu, and dragging it no longer opens the panel by accident. In Titan Panel's plugin menu, IDLE now files under its own Ideal heading. The About and What's New pages now stop scrolling at the end of their text instead of letting it scroll away, and start right under the tabs. The Titan tooltip shows its name once." },
   { "1.0.0", "New icon: the crimson pupil. The minimap button and the Titan readout now wear IDLE's own crimson-and-gold pupil, drawn for the addon - the borrowed green eye and the old gold eye are retired." },
 }
 
--- 1.6.0: one chat line on the first login after an update, once per
--- revision, account-wide (house rule 17). Fresh installs stay
--- silent: a brand-new settings table has no keys at all, while an
--- upgrader's table always carries something (angle, Done marks,
--- lastAnnouncedLevel). Runs FIRST in the login handler, before any
--- default-setting writes would make a fresh table look populated.
+-- Version tracking on login. The once-per-update chat line that
+-- rode here from 1.6.0 came OFF under the chat-output rule (Jason,
+-- 2026-12-21, SOP section 18): nothing intentional prints to a
+-- player's general chat by default, and the What's New tab is the
+-- update surface. The lastSeenVersion record stays - harmless, and
+-- right if a line ever returns behind an option.
 local function AnnounceUpdate()
   if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
   local version = nil
@@ -441,11 +832,7 @@ local function AnnounceUpdate()
   end
   if not version then return end
   if IdealDungeonLevelExplorerDB.lastSeenVersion == version then return end
-  local fresh = true
-  for _ in pairs(IdealDungeonLevelExplorerDB) do fresh = false break end
   IdealDungeonLevelExplorerDB.lastSeenVersion = version
-  if fresh then return end
-  NotifyChat("|cff33ff99IDLE:|r Ideal Dungeon Level Explorer updated to v" .. version .. " - see the What's New tab in the panel (/idle) for what changed.")
 end
 
 -- Diagnostic for /idle test: explains, for the CURRENT level, exactly
@@ -465,23 +852,23 @@ local function TestNotifications()
       if IsDone(e) then
         NotifyChat("|cff33ff99IDLE test:|r " .. e[1] .. " - " .. kind .. " at this level, but marked Done, so it stays silent")
       else
-        NotifyChat("|cff33ff99IDLE test:|r " .. e[1] .. " - " .. kind .. " at this level (this is what a ding announces)")
+        NotifyChat("|cff33ff99IDLE test:|r " .. e[1] .. " - " .. kind .. " at this level (this is what a ding shows)")
       end
     end
   end
   if not any then
-    NotifyChat("|cff33ff99IDLE test:|r no dungeon opens at level " .. lvl .. " - a ding here announces nothing")
+    NotifyChat("|cff33ff99IDLE test:|r no dungeon opens at level " .. lvl .. " - a ding here shows nothing")
   end
   if IdealDungeonLevelExplorerDB.notify == false then return end
   local pickup, ideal = OpeningsAt(lvl)
   if #ideal > 0 then
     NotifyCenter("IDLE: ideal level for " .. table.concat(ideal, ", "))
     NotifySound()
-    NotifyChat("|cff33ff99IDLE test:|r preview shown above - that banner and sound are what a ding announcement looks like")
+    NotifyChat("|cff33ff99IDLE test:|r preview shown above - that banner and sound are the whole ding notice - nothing prints to chat")
   elseif #pickup > 0 then
     NotifyCenter("IDLE: all quests now available for " .. table.concat(pickup, ", "))
     NotifySound()
-    NotifyChat("|cff33ff99IDLE test:|r preview shown above - that banner and sound are what a ding announcement looks like")
+    NotifyChat("|cff33ff99IDLE test:|r preview shown above - that banner and sound are the whole ding notice - nothing prints to chat")
   end
 end
 
@@ -545,7 +932,9 @@ local function OpenInJournal(entry)
 end
 
 local function SetScrollOffset(value)
-  local maxOffset = math.max(0, #DATA - VISIBLE)
+  if panel and panel.viewMode == "legacy" then BuildLegacyDisplay() end
+  local total = (panel and panel.viewMode == "legacy") and #legacyDisplay or #DATA
+  local maxOffset = math.max(0, total - VISIBLE)
   scrollOffset = math.min(maxOffset, math.max(0, value))
   RefreshRows()
   if panel and panel.listBar then
@@ -581,7 +970,7 @@ end
 
 local function CreatePanel()
   panel = CreateFrame("Frame", "IdealDungeonLevelPanel", UIParent, "BackdropTemplate")
-  panel:SetSize(560, 562)
+  panel:SetSize(560, 646)
   panel:SetPoint("CENTER")
   panel:SetBackdrop({
     bgFile   = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
@@ -689,44 +1078,99 @@ local function CreatePanel()
 
   local sub = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   sub:SetPoint("TOP", title, "BOTTOM", 0, -2)
-  sub:SetText("One run, every quest  |  Alliance & Horde levels verified Dec 3, 2026")
+  sub:SetText("Alliance & Horde levels verified Dec 3, 2026")  -- functional fact only: the hook lives in the description body, never shortened into a banner (description standard, 2026-12-21)
   sub:SetTextColor(1, 0.87, 0.60)
 
   local legendWidgets = {}
   local legend = {
     { 0.85, 0.25, 0.22, "Not ready" },
-    { 0.95, 0.65, 0.15, "Can pick up all quests" },
-    { 0.25, 0.80, 0.35, "Ideal Dungeon Level" },
+    { 0.95, 0.65, 0.15, "Pick up all quests" },
+    { 0.25, 0.80, 0.35, "Ideal level" },
     { 0.45, 0.45, 0.45, "Outleveled" },
     { 0.30, 0.55, 0.95, "Completed" },
   }
-  local lx = 22
+  local lx = 16
   for _, item in ipairs(legend) do
     local edge = panel:CreateTexture(nil, "ARTWORK")
     edge:SetSize(12, 12)
-    edge:SetPoint("TOPLEFT", lx - 1, -99)
+    edge:SetPoint("TOPLEFT", lx - 1, -145)
     edge:SetColorTexture(HOUSE_EDGE[1], HOUSE_EDGE[2], HOUSE_EDGE[3], 0.55)
-    local sw = panel:CreateTexture(nil, "ARTWORK")
+    local sw = panel:CreateTexture(nil, "OVERLAY")
     sw:SetSize(10, 10)
-    sw:SetPoint("TOPLEFT", lx, -100)
+    sw:SetPoint("TOPLEFT", lx, -146)
     sw:SetColorTexture(item[1], item[2], item[3], 1)
     local fs = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    fs:SetPoint("LEFT", sw, "RIGHT", 4, 0)
+    fs:SetPoint("LEFT", sw, "RIGHT", 3, 0)
     fs:SetText(item[4])
     fs:SetTextColor(0.92, 0.90, 0.84)
     legendWidgets[#legendWidgets + 1] = edge
     legendWidgets[#legendWidgets + 1] = sw
     legendWidgets[#legendWidgets + 1] = fs
-    lx = lx + 14 + fs:GetStringWidth() + 11
+    lx = lx + 13 + fs:GetStringWidth() + 3
   end
   panel.legendWidgets = legendWidgets
 
+  -- The explanation lines live at the BOTTOM of the panel, in
+  -- the status column (Thaxtin, 2026-12-20): the top of the
+  -- panel was crowded and the bottom band had the room. The
+  -- first line carries the closing-soon marker's meaning too -
+  -- the »...« brackets on a dungeon's name - which had been
+  -- cut in an earlier shortening and is restored here.
   local hint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  hint:SetPoint("TOP", 55, -124)
-  hint:SetJustifyH("CENTER")
-  hint:SetText("Click a row: Dungeon Journal  |  Shift+click: mark Done")
+  hint:SetPoint("BOTTOMLEFT", 24, 90)
+  hint:SetJustifyH("LEFT")
+  hint:SetText("Click a row: Dungeon Journal  |  Shift+click: mark Completed  |  »...« closes soonest")
   hint:SetTextColor(0.92, 0.90, 0.84)
   panel.hint = hint
+
+  local hint2 = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  hint2:SetPoint("BOTTOMLEFT", 24, 78)
+  hint2:SetJustifyH("LEFT")
+  hint2:SetText("LC1 Novice · LC2 Experienced · LC3 Master - lit = Legacy complete")
+  hint2:SetTextColor(0.92, 0.90, 0.84)
+  panel.hint2 = hint2
+
+  -- 1.3.0: the All / Legacy toggle (HQ-cleared placement: the
+  -- legend row's right end). A filter on the one list, not a tab.
+  -- It carries the house selection pair all the same - gold
+  -- underline plus label contrast (Thaxtin's catch, 2026-12-20:
+  -- at this size the label contrast alone was too faint to read
+  -- as a selection).
+  local function ViewToggle(text, x)
+    local b = CreateFrame("Button", nil, panel, "BackdropTemplate")
+    b:SetSize(56, 20)
+    b:SetPoint("TOPLEFT", x, -98)
+    HouseBackdrop(b, 0.23, 0.06, 0.05, HOUSE_EDGE)
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    fs:SetAllPoints(b)
+    fs:SetText(text)
+    fs:SetTextColor(0.70, 0.64, 0.55)
+    b:SetFontString(fs)
+    b.label = fs
+    local hi = b:CreateTexture()
+    hi:SetAllPoints(b)
+    hi:SetColorTexture(1, 0.85, 0.4, 0.16)
+    b:SetHighlightTexture(hi)
+    local ul = b:CreateTexture(nil, "OVERLAY")
+    ul:SetSize(52, 2)
+    ul:SetPoint("BOTTOM", 0, 2)
+    ul:SetColorTexture(1, 0.82, 0.35, 1)
+    ul:Hide()
+    b.underline = ul
+    legendWidgets[#legendWidgets + 1] = b
+    return b
+  end
+  local allToggle = ViewToggle("All", 16)
+  local legacyToggle = ViewToggle("Legacy", 78)
+  panel.viewMode = "all"
+  panel.allToggle = allToggle
+  panel.legacyToggle = legacyToggle
+  allToggle:SetScript("OnClick", function()
+    if panel.viewMode ~= "all" then panel.viewMode = "all" SetScrollOffset(0) end
+  end)
+  legacyToggle:SetScript("OnClick", function()
+    if panel.viewMode ~= "legacy" then panel.viewMode = "legacy" SetScrollOffset(0) end
+  end)
 
   -- House close button (1.4.0): the stock UIPanelCloseButton was
   -- the last piece of Blizzard furniture in the panel. Same size
@@ -755,7 +1199,7 @@ local function CreatePanel()
   panel.headers = {}
   local function Header(text, x, justify)
     local fs = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    fs:SetPoint("TOPLEFT", x + 22, -142)
+    fs:SetPoint("TOPLEFT", x + 22, -168)
     fs:SetJustifyH(justify or "LEFT")
     fs:SetText(text)
     fs:SetTextColor(1, 0.82, 0)
@@ -763,13 +1207,14 @@ local function CreatePanel()
     return fs
   end
   Header("Dungeon", COL.name)
+  Header("LC", COL.lc)
   Header("Range", COL.range)
   Header("Pick up ALL", COL.pickup)
   Header("Complete ALL", COL.complete)
 
   local line = panel:CreateTexture(nil, "ARTWORK")
-  line:SetPoint("TOPLEFT", 26, -156)
-  line:SetPoint("TOPRIGHT", -26, -156)
+  line:SetPoint("TOPLEFT", 26, -182)
+  line:SetPoint("TOPRIGHT", -26, -182)
   line:SetHeight(1)
   line:SetColorTexture(1, 0.82, 0, 0.5)
   panel.goldLine = line
@@ -777,7 +1222,7 @@ local function CreatePanel()
   -- Hand-rolled scrolling (the DungeonManager pattern): fixed row frames,
   -- an offset integer, and the mouse wheel — no scroll template.
   local list = CreateFrame("Frame", nil, panel)
-  list:SetPoint("TOPLEFT", 24, -160)
+  list:SetPoint("TOPLEFT", 24, -186)
   list:SetPoint("BOTTOMRIGHT", -24, 66)
   list:EnableMouse(true)
   list:EnableMouseWheel(true)
@@ -826,7 +1271,8 @@ local function CreatePanel()
       sep:SetHeight(1)
       sep:SetColorTexture(HOUSE_EDGE[1], HOUSE_EDGE[2], HOUSE_EDGE[3], 0.12)
     end
-    row.name     = Cell(COL.name, 235)
+    row.name     = Cell(COL.name, 196)
+    row.lc       = Cell(COL.lc, 34)
     row.range    = Cell(COL.range, 65)
     row.pickup   = Cell(COL.pickup, 105)
     row.complete = Cell(COL.complete, 52)
@@ -839,8 +1285,8 @@ local function CreatePanel()
   -- wheel on the list keeps working as before.
   local listBar = CreateFrame("Slider", nil, panel)
   listBar:SetOrientation("VERTICAL")
-  listBar:SetSize(10, 336)
-  listBar:SetPoint("TOPLEFT", 524, -160)
+  listBar:SetSize(10, 352)
+  listBar:SetPoint("TOPLEFT", 524, -186)
   listBar:SetMinMaxValues(0, math.max(0, #DATA - VISIBLE))
   listBar:SetValueStep(1)
   listBar:SetValue(0)
@@ -861,14 +1307,14 @@ local function CreatePanel()
 
   local notifyBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
   notifyBox:SetSize(22, 22)
-  notifyBox:SetPoint("TOPLEFT", 22, -118)
+  notifyBox:SetPoint("BOTTOMRIGHT", -20, 50)
   notifyBox:SetScript("OnClick", function(self)
     if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
     IdealDungeonLevelExplorerDB.notify = self:GetChecked() and true or false
     NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
   end)
   local notifyLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  notifyLabel:SetPoint("LEFT", notifyBox, "RIGHT", 2, 0)
+  notifyLabel:SetPoint("RIGHT", notifyBox, "LEFT", -2, 0)
   notifyLabel:SetText("Notify on level-up")
   notifyLabel:SetTextColor(0.92, 0.90, 0.84)
   panel.notifyLabel = notifyLabel
@@ -880,7 +1326,7 @@ local function CreatePanel()
   -- level - the controls line under the legend is full.
   local minimapBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
   minimapBox:SetSize(22, 22)
-  minimapBox:SetPoint("BOTTOMLEFT", 20, 24)
+  minimapBox:SetPoint("BOTTOMRIGHT", -20, 24)
   minimapBox:SetScript("OnClick", function(self)
     if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
     IdealDungeonLevelExplorerDB.showMinimap = self:GetChecked() and true or false
@@ -891,17 +1337,28 @@ local function CreatePanel()
     NotifyChat("|cff33ff99IDLE:|r minimap button " .. (IdealDungeonLevelExplorerDB.showMinimap and "ON" or "OFF"))
   end)
   local minimapLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  minimapLabel:SetPoint("LEFT", minimapBox, "RIGHT", 2, 0)
+  minimapLabel:SetPoint("RIGHT", minimapBox, "LEFT", -2, 0)
   minimapLabel:SetText("Show minimap button")
   minimapLabel:SetTextColor(0.92, 0.90, 0.84)
   panel.minimapLabel = minimapLabel
   panel.minimapBox = minimapBox
 
   local status = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  status:SetPoint("BOTTOMLEFT", 170, 30)
+  status:SetPoint("TOPLEFT", 146, -103)  -- beside the view toggles (Thaxtin, 2026-12-20): the headline count was getting lost in the bottom stack
   status:SetJustifyH("LEFT")
   status:SetTextColor(0.92, 0.90, 0.84)
   panel.status = status
+
+  -- 1.3.0: the next-change line, under the status line - the same
+  -- computation the Titan tooltip has always shown, now in the
+  -- panel itself.
+  local nextChange = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  nextChange:SetPoint("TOPLEFT", 146, -124)  -- under the status line, beside the toggles (Thaxtin, 2026-12-20)
+  nextChange:SetJustifyH("LEFT")
+  nextChange:SetWidth(366)
+  nextChange:SetWordWrap(false)
+  nextChange:SetTextColor(0.70, 0.66, 0.58)
+  panel.nextChange = nextChange
 
   local foot = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   foot:SetPoint("BOTTOM", 0, 12)
@@ -1046,19 +1503,41 @@ local function CreatePanel()
       blocks[#blocks + 1] = fs
       return fs
     end
+    -- The About shape (Jason, 2026-12-21, SOP section 9): nothing
+    -- here describes the addon itself - they downloaded it, they
+    -- know what it does. Heading, author line, the open line, the
+    -- data-verified fact line, the merged pointer with the
+    -- CurseForge address as copyable text, the licence, the family
+    -- list with the author page address, the What's New pointer.
+    local function CopyBlock(address)
+      local eb = CreateFrame("EditBox", nil, child)
+      eb:SetPoint("TOPLEFT", 0, -y)
+      eb:SetSize(492, 16)
+      eb:SetFontObject("GameFontNormal")
+      eb:SetTextColor(1, 0.87, 0.60)
+      eb:SetAutoFocus(false)
+      eb:SetText(address)
+      eb:SetCursorPosition(0)
+      eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+      eb:SetScript("OnEditFocusLost", function(self) self:SetText(address) end)
+      eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+      y = y + 16 + 14
+      blocks[#blocks + 1] = eb
+      return eb
+    end
     Block("|cffffd200Ideal Dungeon Level Explorer" .. v .. "|r", "GameFontNormalLarge")
-    Block("Author: Thaxtin")
-    Block("For every WoW Forever dungeon, the level you can pick up all of its quests, and the ideal level you can finish them all. The addon reads your character's faction and shows your side's numbers automatically — no button, no setting.")
+    Block("Thaxtin, author of the Ideal addons")
+    Block("Open with /idle, the minimap eye button, or the Titan Panel readout.")
     Block("Alliance & Horde levels verified Dec 3, 2026", nil, 1, 0.87, 0.60)
+    Block("For full instructions, questions, or to report a problem, see this addon's page on CurseForge:")
+    CopyBlock("https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer")
     Block("MIT License — Copyright (c) 2026 Thaxtin")
-    Block("Questions or bugs: leave a comment on this addon's CurseForge page.")
     Block("|cffffd200Other Ideal addons:|r")
-    Block("|cffffd200Ideal Reminder System (IRS)|r — Lightweight buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.")
+    CopyBlock("https://www.curseforge.com/members/IdealThaxtin")
+    Block("|cffffd200Ideal Reminder System (IRS)|r — Buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.")
     Block("|cffffd200Ideal Monster Observation Bank (IMOB)|r — Quietly learns the truth about WoW Forever mobs — what they cast, what they drop, and whether they run — from real fights, and banks it for your tooltips.")
     Block("|cffffd200Ideal Gold Overview, Live Display (IGOLD)|r — Your gold, day by day: today's net, yesterday, this week and this month, every character's balance and the all-characters total.")
     Block("|cffffd200Ideal One-Click Purveyor, Evaluator & Net (IOPEN)|r — Shows whether the profession items in your bags are worth more disenchanted or sold — labelled prices on every bag tooltip, and one click to process them.")
-    Block("|cffffd200Notes:|r")
-    Block("Open the panel with /idle, the minimap eye button, or the Titan Panel readout. Click a dungeon to open it in the Dungeon Journal, if you have it. Shift+click a dungeon to mark it Done — Done dungeons stop raising level-up notices. Untick 'Notify on level-up' on the Dungeons tab to silence the notices.")
     Block("What changed in each build: see the What's New tab.")
     child:SetSize(492, y + 6)
     panel.aboutBlocks = blocks
@@ -1071,9 +1550,9 @@ local function CreatePanel()
   -- underline plus the label contrast (active cream-gold, inactive
   -- dimmed). The panel grew by the tab row's height, so the
   -- dungeon table keeps the room it always had.
-  local function TabButton(text, x)
+  local function TabButton(text, x, w)
     local b = CreateFrame("Button", nil, panel, "BackdropTemplate")
-    b:SetSize(104, 24)
+    b:SetSize(w or 104, 24)
     b:SetPoint("TOPLEFT", x, -68)
     HouseBackdrop(b, 0.23, 0.06, 0.05, HOUSE_EDGE)
     local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1091,7 +1570,7 @@ local function CreatePanel()
     pu:SetColorTexture(0, 0, 0, 0.28)
     b:SetPushedTexture(pu)
     local ul = b:CreateTexture(nil, "OVERLAY")
-    ul:SetSize(100, 2)
+    ul:SetSize((w or 104) - 4, 2)
     ul:SetPoint("BOTTOM", 0, 2)
     ul:SetColorTexture(1, 0.82, 0.35, 1)
     ul:Hide()
@@ -1099,8 +1578,18 @@ local function CreatePanel()
     return b
   end
   local dungeonsTab = TabButton("Dungeons", 16)
-  local whatsNewTab = TabButton("What's New", 126)
-  local aboutTab = TabButton("About", 236)
+  -- 1.2.0 (scope item 24, Thaxtin's placement): the Legacy
+  -- Challenges hand-off sits in the tab row, SECOND - Dungeons /
+  -- Legacy Challenges / What's New / About. It is an action, not
+  -- a view, so it never takes the tab selection pair: its label
+  -- keeps the house kit colour and its underline never shows.
+  local legacyBtn = TabButton("Legacy Challenges", 126, 134)
+  legacyBtn.label:SetTextColor(1, 0.87, 0.60)
+  legacyBtn.underline:Hide()
+  legacyBtn:SetScript("OnClick", function() IDLE.OpenLegacyChallenges() end)
+  panel.legacyBtn = legacyBtn
+  local whatsNewTab = TabButton("What's New", 266)
+  local aboutTab = TabButton("About", 376)
   panel.dungeonsTab = dungeonsTab
   panel.whatsNewTab = whatsNewTab
   panel.aboutTab = aboutTab
@@ -1121,11 +1610,13 @@ local function CreatePanel()
     SetVis(panel.goldLine, list)
     for _, w in ipairs(panel.legendWidgets or {}) do SetVis(w, list) end
     SetVis(panel.hint, list)
+    SetVis(panel.hint2, list)
     SetVis(panel.notifyBox, list)
     SetVis(panel.notifyLabel, list)
     SetVis(panel.minimapBox, list)
     SetVis(panel.minimapLabel, list)
     SetVis(panel.status, list)
+    SetVis(panel.nextChange, list)
     dungeonsTab.label:SetTextColor(0.70, 0.64, 0.55)
     whatsNewTab.label:SetTextColor(0.70, 0.64, 0.55)
     aboutTab.label:SetTextColor(0.70, 0.64, 0.55)
@@ -1144,6 +1635,8 @@ local function CreatePanel()
       dungeonsTab.label:SetTextColor(1, 0.87, 0.60)
       dungeonsTab.underline:Show()
     end
+    if which == "news" and whatsNew.scrollFrame then whatsNew.scrollFrame:SetVerticalScroll(0) end
+    if which == "about" and about.scrollFrame then about.scrollFrame:SetVerticalScroll(0) end
     panel.view = which
   end
   panel.ShowView = ShowView
@@ -1153,6 +1646,10 @@ local function CreatePanel()
   ShowView("dungeons")
 
   panel:SetScript("OnShow", function()
+    -- Text pages reset to the top whenever the panel re-shows
+    -- (family standard; HQ gate bounce 2026-12-21).
+    if panel.whatsNew and panel.whatsNew.scrollFrame then panel.whatsNew.scrollFrame:SetVerticalScroll(0) end
+    if panel.about and panel.about.scrollFrame then panel.about.scrollFrame:SetVerticalScroll(0) end
     if panel.notifyBox then
       panel.notifyBox:SetChecked(not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false))
     end
@@ -1178,6 +1675,99 @@ end
 -- keeps creation exactly-once even if the login flow is re-entered.
 IDLE.TogglePanel = TogglePanel
 
+-- Legacy Challenges hand-off (1.2.0, scope item 24, Thaxtin's
+-- suggestion): the game's Legacy Challenges window opens through
+-- the global ToggleLegacySystemUI - the same call the micro
+-- menu's own Legacy button makes (desk-proven in ElvUI's Forever
+-- build). Guarded type-check + pcall, in the Dungeon Journal
+-- hand-off's shape, so a miss can never error the panel.
+local ForceDungeonsCategory
+local function OpenLegacyChallenges()
+  local f = ToggleLegacySystemUI
+  if type(f) == "function" then pcall(f) end
+  -- The window is ONE frame with three pages (Lab deep read,
+  -- 2026-12-20, from the live frame's own fields): 1 Legacy
+  -- Rewards, 2 Legacy Challenges, 3 Legacy Trees - and it
+  -- remembers its page, so the plain toggle lands wherever it
+  -- was left. Land on Challenges every time, by the frame's own
+  -- purpose-built method where it exists, else its page setter.
+  local frame = _G["LegacySystemFrame"]
+  if frame then
+    if type(frame.ShowChallenges) == "function" then
+      pcall(frame.ShowChallenges, frame)
+    elseif type(frame.SelectPage) == "function" then
+      pcall(frame.SelectPage, frame, 2)
+    end
+  end
+  -- Category force (Thaxtin's call, 2026-12-20; proven live by
+  -- the Lab's fenced validation, FINDINGS-2026-12-20-jason-1435):
+  -- the window holds no category state an addon can set, but the
+  -- category buttons name themselves, and driving the Dungeons
+  -- button's own OnClick selects its category (content flipped
+  -- Warlock -> Spelunker, held at the half-second read). One
+  -- retry covers the first-open case, where the page tree may
+  -- still be building in the toggle's own tick. Anything
+  -- missing - no page, no button, no script - quietly does
+  -- nothing; the window still opens on Challenges either way.
+  ForceDungeonsCategory(frame, false)
+end
+
+local function ButtonText(btn)
+  if type(btn.GetText) ~= "function" then return nil end
+  local ok, t = pcall(btn.GetText, btn)
+  if ok and type(t) == "string" and not (issecretvalue and issecretvalue(t)) then
+    return t
+  end
+  return nil
+end
+
+local function ChildrenOf(frame)
+  if type(frame.GetChildren) ~= "function" then return {} end
+  local ok, res = pcall(function() return { frame:GetChildren() } end)
+  if ok and type(res) == "table" then return res end
+  return {}
+end
+
+local function FindCategoryButton(frame, depth)
+  if not frame or depth > 6 then return nil end
+  for _, kid in ipairs(ChildrenOf(frame)) do
+    if type(kid) == "table" then
+      if type(kid.GetObjectType) == "function" then
+        local okT, ot = pcall(kid.GetObjectType, kid)
+        if okT and ot == "Button" and ButtonText(kid) == "Dungeons" then
+          return kid
+        end
+      end
+      local found = FindCategoryButton(kid, depth + 1)
+      if found then return found end
+    end
+  end
+  return nil
+end
+
+ForceDungeonsCategory = function(frame, isRetry)
+  if not frame then return end
+  if type(frame.IsShown) == "function" then
+    local ok, shown = pcall(frame.IsShown, frame)
+    if ok and not shown then return end
+  end
+  local page = frame.ChallengesPage
+  local btn = page and FindCategoryButton(page, 0) or nil
+  if btn and type(btn.GetScript) == "function" then
+    local okS, handler = pcall(btn.GetScript, btn, "OnClick")
+    if okS and type(handler) == "function" then
+      pcall(handler, btn, "LeftButton")
+      return
+    end
+  end
+  if not isRetry and C_Timer and type(C_Timer.After) == "function" then
+    pcall(C_Timer.After, 0.5, function()
+      ForceDungeonsCategory(_G["LegacySystemFrame"], true)
+    end)
+  end
+end
+IDLE.OpenLegacyChallenges = OpenLegacyChallenges
+
 -- ===== Titan Panel plugin =====
 -- The Titan-facing code lives in Titan.lua (family rule,
 -- 2026-12-15: Titan/LDB code in its own file, same folder, listed
@@ -1198,7 +1788,7 @@ local function WindowEntries()
   return ready, lvl
 end
 
-local function NextOpenings(lvl)
+NextOpenings = function(lvl)
   local best, names, seen = nil, {}, {}
   for _, e in ipairs(DATA) do
     if not IsDone(e) then
@@ -1218,6 +1808,28 @@ end
 IDLE.WindowEntries = WindowEntries
 IDLE.NextOpenings = NextOpenings
 
+-- The button tooltips' information block (SOP S19, 2026-12-21): the
+-- SAME lines on the minimap button and the Titan button - level,
+-- what is in the one-run window now, what opens next. Built once,
+-- here, so the two faces can never drift apart.
+local function TooltipInfoLines()
+  local ready, lvl = WindowEntries()
+  local lines = { string.format("Level %d", lvl) }
+  if #ready > 0 then
+    lines[#lines + 1] = "In the one-run window now:"
+    for _, n in ipairs(ready) do lines[#lines + 1] = "  " .. n end
+  else
+    lines[#lines + 1] = "Nothing in the one-run window right now."
+  end
+  local best, names = NextOpenings(lvl)
+  if best then
+    lines[#lines + 1] = string.format("Next openings at level %d:", best)
+    for _, n in ipairs(names) do lines[#lines + 1] = "  " .. n end
+  end
+  return lines
+end
+IDLE.TooltipInfoLines = TooltipInfoLines
+
 
 local btn
 
@@ -1227,7 +1839,7 @@ local function CreateMinimapButton()
   btn:SetSize(32, 32)
   btn:SetFrameStrata("MEDIUM")
   btn:SetFrameLevel(8)
-  btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  btn:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
   btn:RegisterForDrag("LeftButton")
 
   local icon = btn:CreateTexture(nil, "BACKGROUND")
@@ -1289,6 +1901,19 @@ local function CreateMinimapButton()
   -- menu carries. NO Hide entry (family ruling, 2026-12-19):
   -- menus carry no hide at all; the panel's "Show minimap
   -- button" tick is the only hide.
+  -- The one notify write every surface shares (SOP S17 mirror
+  -- standard, 2026-12-20): the panel tick, the minimap menu and
+  -- the Titan menu all land here, so each writes exactly what
+  -- the others write - the flip from the store value, the panel
+  -- tick synced, the same chat line.
+  local function FlipNotify()
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    IdealDungeonLevelExplorerDB.notify = (IdealDungeonLevelExplorerDB.notify == false)
+    if panel and panel.notifyBox then panel.notifyBox:SetChecked(IdealDungeonLevelExplorerDB.notify) end
+    NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
+  end
+  IDLE.FlipNotify = FlipNotify
+
   local minimapMenu
   local function ToggleMinimapMenu()
     if not minimapMenu then
@@ -1302,12 +1927,7 @@ local function CreateMinimapButton()
         info = UIDropDownMenu_CreateInfo()
         info.text = "Notify on level-up"
         info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
-        info.func = function()
-          if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
-          IdealDungeonLevelExplorerDB.notify = (IdealDungeonLevelExplorerDB.notify == false)
-          if panel and panel.notifyBox then panel.notifyBox:SetChecked(IdealDungeonLevelExplorerDB.notify) end
-          NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
-        end
+        info.func = function() FlipNotify() end
         UIDropDownMenu_AddButton(info)
       end)
     end
@@ -1315,15 +1935,22 @@ local function CreateMinimapButton()
   end
   btn:SetScript("OnClick", function(self, button)
     if self.dragMoved then self.dragMoved = false; return end
-    if button == "RightButton" then ToggleMinimapMenu() else TogglePanel() end
+    if button == "RightButton" then ToggleMinimapMenu()
+    elseif button == "MiddleButton" then IDLE.OpenLegacyChallenges()
+    else TogglePanel() end
   end)
   btn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     local ver = AddonVersion()
     GameTooltip:SetText(ver ~= "" and ("IDLE " .. ver) or "IDLE", 1, 0.82, 0)
-    GameTooltip:AddLine("Left click: open the panel", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Left click and hold to drag", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Right click: menu", 0.7, 0.7, 0.7, true)
+    for _, ln in ipairs(TooltipInfoLines()) do
+      GameTooltip:AddLine(ln, 0.92, 0.90, 0.84, true)
+    end
+    GameTooltip:AddLine(" ", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Left click: toggle panel", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Left click and hold: drag", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Middle click: Legacy Challenges", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Right click: Options", 0.7, 0.7, 0.7, true)
     GameTooltip:Show()
   end)
   btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1340,14 +1967,20 @@ loader:RegisterEvent("PLAYER_LEVEL_UP")
 loader:SetScript("OnEvent", function(self, event, arg1)
   if event == "PLAYER_LOGIN" then
     if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    MigrateCharKey()
     AnnounceUpdate()
     if IdealDungeonLevelExplorerDB.notify == nil then IdealDungeonLevelExplorerDB.notify = true end
     CreateMinimapButton()
     if IDLE.CreateTitanButton then IDLE.CreateTitanButton() end
-    CatchUpNotifications()
   elseif event == "PLAYER_LEVEL_UP" then
     if type(arg1) == "number" and not IsSecret(arg1) then
       carriedLevel = arg1
+      if UnitLevel then
+        local ul = UnitLevel("player")
+        if type(ul) == "number" and not IsSecret(ul) and ul ~= arg1 then
+          LogAnomaly("stale-level-read: UnitLevel=" .. ul .. " carried=" .. arg1)
+        end
+      end
     end
     CheckLevelNotifications(carriedLevel)
     RefreshTitan()

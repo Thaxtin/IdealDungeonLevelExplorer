@@ -30,24 +30,18 @@ local function TitanButtonText()
 end
 
 local function TitanTooltipText()
-  local ready, lvl = IDLE.WindowEntries()
   -- No name line here: Titan renders registry.tooltipTitle as the
   -- tooltip's first line itself (TitanTooltip.lua), so a name line
   -- in this text printed it twice (Thaxtin's catch, 2026-12-19).
-  local lines = { string.format("Level %d", lvl) }
-  if #ready > 0 then
-    lines[#lines + 1] = "In the one-run window now:"
-    for _, n in ipairs(ready) do lines[#lines + 1] = "  " .. n end
-  else
-    lines[#lines + 1] = "Nothing in the one-run window right now."
-  end
-  local best, names = IDLE.NextOpenings(lvl)
-  if best then
-    lines[#lines + 1] = string.format("Next openings at level %d:", best)
-    for _, n in ipairs(names) do lines[#lines + 1] = "  " .. n end
+  -- The information block is the main file's shared builder
+  -- (SOP S19: the same information on both buttons, built once).
+  local lines = {}
+  if IDLE.TooltipInfoLines then
+    for _, ln in ipairs(IDLE.TooltipInfoLines()) do lines[#lines + 1] = ln end
   end
   lines[#lines + 1] = " "
-  lines[#lines + 1] = "Left click: Open the panel"
+  lines[#lines + 1] = "Left click: toggle panel"
+  lines[#lines + 1] = "Middle click: Legacy Challenges"
   lines[#lines + 1] = "Right click: Options"
   return table.concat(lines, "\n")
 end
@@ -72,6 +66,20 @@ local function PrepareTitanMenu()
   if type(TitanPanelRightClickMenu_AddCommand) == "function" then
     pcall(TitanPanelRightClickMenu_AddCommand, "Open Panel", TITAN_ID,
       function() if IDLE.TogglePanel then IDLE.TogglePanel() end end)
+  end
+  -- SOP S17 mirror standard (2026-12-20): the panel's frequent
+  -- tick rides beside the open entry here too, through Titan's
+  -- own raw-button route (its AddToggleVar only toggles Titan
+  -- plugin vars, not the addon's store). The write is the shared
+  -- IDLE.FlipNotify - the same flip, panel-tick sync and chat
+  -- line the panel tick and the minimap menu write. The minimap
+  -- hide never enters a menu; it stays the panel tick alone.
+  if type(TitanPanelRightClickMenu_AddButton) == "function" then
+    local info = {}
+    info.text = "Notify on level-up"
+    info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
+    info.func = function() if IDLE.FlipNotify then IDLE.FlipNotify() end end
+    pcall(TitanPanelRightClickMenu_AddButton, info)
   end
   if type(TitanPanelRightClickMenu_AddControlVars) == "function" then
     pcall(TitanPanelRightClickMenu_AddControlVars, TITAN_ID)
@@ -204,6 +212,7 @@ local function CreateTitanButton()
     end)
     btn:SetScript("OnClick", function(self, button)
       if button == "LeftButton" and IDLE.TogglePanel then IDLE.TogglePanel() end
+      if button == "MiddleButton" and IDLE.OpenLegacyChallenges then IDLE.OpenLegacyChallenges() end
       if type(TitanPanelButton_OnClick) == "function" then
         pcall(TitanPanelButton_OnClick, self, button)
       end
