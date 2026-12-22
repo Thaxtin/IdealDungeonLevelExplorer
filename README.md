@@ -1,18 +1,18 @@
 # Ideal Dungeon Level Explorer
 
-**Status:** Published — v1.1.0 live on [CurseForge](https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer), [Wago](https://addons.wago.io/addons/ideal-dungeon-level-explorer) and [WoWInterface](https://www.wowinterface.com/downloads/info27403-IdealDungeonLevelExplorer.html).
+**Status:** 1.2.0 — current version, for WoW Forever 1.60.1. Live on [CurseForge](https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer) · [Wago](https://addons.wago.io/addons/ideal-dungeon-level-explorer) · [WoWInterface](https://www.wowinterface.com/downloads/info27403-IdealDungeonLevelExplorer.html).
 
 **Run every dungeon once — with every quest in your log.**
 
 Ideal Dungeon Level Explorer is a lightweight reference built specifically for WoW Forever — not a port of anything. It works out of the box on sensible defaults: install it, and it is already doing its job.
 
-### Description
+## Description
 
-#### What it does
+### What it does
 
 For every dungeon in WoW Forever, IDLE tells you the two levels that matter: the level you can pick up all of its quests, and the ideal level you can finish them all. Wait for the right level, run the dungeon once, and never go back because a quest chain turned up two levels later.
 
-#### Features
+### Features
 
 - **Pick up ALL** — the level at which you can pick up every quest a dungeon has for your faction
 - **Complete ALL** — the ideal level you can finish them all
@@ -23,7 +23,7 @@ For every dungeon in WoW Forever, IDLE tells you the two levels that matter: the
 - Optional Titan Panel plugin — "IDLE: N ready" on your bar, with a tooltip showing what's in your window now and what opens next
 - A minimap button (drag it where you like, or hide it from the panel) and one slash command: /idle
 
-#### How it works
+### How it works
 
 One small panel, sorted by completion level. Each row sits on a coloured bar showing the dungeon's state against your level: red — not ready yet · gold — you can pick up all the quests but can't finish them all yet · green — the ideal level · grey — outleveled · blue — marked Done. Dungeons your faction has no quests for say so plainly ("no Horde quests" / "no Ally quests").
 
@@ -35,7 +35,7 @@ IDLE has no dependencies and tracks no quests — it answers one question: when 
 
 To install: unzip so the `IdealDungeonLevelExplorer` folder sits in `World of Warcraft/_forever_/Interface/AddOns/` — the folder name must be exactly `IdealDungeonLevelExplorer`. The CurseForge app handles this for you. Upgrading is automatic: your Done marks and settings carry over on their own.
 
-### The Ideal Family
+## The Ideal Family
 
 Every Ideal addon by Thaxtin: https://www.curseforge.com/members/IdealThaxtin
 
@@ -44,7 +44,7 @@ Every Ideal addon by Thaxtin: https://www.curseforge.com/members/IdealThaxtin
 - **Ideal Gold Overview, Live Display (IGOLD)** — Your gold, day by day: today's net, yesterday, this week and this month, every character's balance and the all-characters total.
 - **Ideal One-Click Purveyor, Evaluator & Net (IOPEN)** — Shows whether the profession items in your bags are worth more disenchanted or sold — labelled prices on every bag tooltip, and one click to process them.
 
-### Bug Report Template
+## Bug Report Template
 
 Reporting a problem? Copy this and fill it in — and post it in CurseForge Comments:
 Version:
