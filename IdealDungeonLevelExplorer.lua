@@ -842,6 +842,7 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.3.1", "The bar, minimap and Titan tooltips now wear identical colours." },
   { "1.3.0", "New: IDLE has its own bar. The ready count now sits on a small bar of IDLE's own, on screen whether or not you run Titan Panel - same readout, same tooltip, same clicks: left click opens the panel, right click is Options, with a Show bar tick in the menu to show or hide the bar. The old middle click is gone from all three. Shift + left click and hold drags it where you want it, and it remembers the spot. Don't want it? Hide it with /idle bar, the Show bar tick in the panel, or the Show bar tick in either right-click menu - and bring it back the same way. The panel itself now resizes: drag the grip marks on its top or bottom edge to make it taller or shorter, and it remembers the height." },
   { "1.2.0", "New: the dungeon list now carries a Legacy column - LC1, LC2, LC3 for the Legacy Challenge tiers, read from the game itself, and a tag lights up when your account's Legacy Challenges show that dungeon complete. An All / Legacy toggle on the legend row swaps the list to the Legacy view: every challenge with its dungeons and checkmarks, and IDLE's levels beside them. A Legacy Challenges button beside the Dungeons tab opens the game's own Legacy window - the Titan and minimap buttons open it too, with a middle click. The panel also names the next level where the list changes, the window dungeon that closes soonest is bracketed » like this «, and a level-up notice flags a Legacy dungeon entering your window. Level-up notices are banner and sound only now - nothing prints to your chat. Fixed: Done marks from before the settings-store move now carry across on their own, and your marks are kept under your character's full name, surname included." },
   { "1.1.0", "Fixed: the Titan readout could sit on your old level right after a ding - it now updates with the level you just gained. The Titan button's right-click menu opens now, the tabs live inside the panel in the family style, and the AddOns list shows the Ideal seal; the crimson pupil stays on the minimap button and the Titan readout. The minimap button also gains a right-click menu, and dragging it no longer opens the panel by accident. In Titan Panel's plugin menu, IDLE now files under its own Ideal heading. The About and What's New pages now stop scrolling at the end of their text instead of letting it scroll away, and start right under the tabs. The Titan tooltip shows its name once." },
@@ -2007,22 +2008,31 @@ IDLE.NextOpenings = NextOpenings
 -- SAME lines on the minimap button and the Titan button - level,
 -- what is in the one-run window now, what opens next. Built once,
 -- here, so the two faces can never drift apart.
+-- Tooltip colours ride inside the shared lines themselves
+-- (Thaxtin, 2026-12-24: the colour scheme must be identical on
+-- bar, minimap and Titan). Titan renders plain tooltip text in
+-- its own gold, so per-surface AddLine colours could never match
+-- it; embedded codes render the same everywhere. Cream info,
+-- grey click lines, gold header (SetText / Titan's title).
+local TIP_INFO = "|cffebe6d6"
+local TIP_CLICK = "|cffb3b3b3"
 local function TooltipInfoLines()
   local ready, lvl = WindowEntries()
-  local lines = { string.format("Level %d", lvl) }
+  local lines = { TIP_INFO .. string.format("Level %d", lvl) .. "|r" }
   if #ready > 0 then
-    lines[#lines + 1] = "In the one-run window now:"
-    for _, n in ipairs(ready) do lines[#lines + 1] = "  " .. n end
+    lines[#lines + 1] = TIP_INFO .. "In the one-run window now:|r"
+    for _, n in ipairs(ready) do lines[#lines + 1] = TIP_INFO .. "  " .. n .. "|r" end
   else
-    lines[#lines + 1] = "Nothing in the one-run window right now."
+    lines[#lines + 1] = TIP_INFO .. "Nothing in the one-run window right now.|r"
   end
   local best, names = NextOpenings(lvl)
   if best then
-    lines[#lines + 1] = string.format("Next openings at level %d:", best)
-    for _, n in ipairs(names) do lines[#lines + 1] = "  " .. n end
+    lines[#lines + 1] = TIP_INFO .. string.format("Next openings at level %d:", best) .. "|r"
+    for _, n in ipairs(names) do lines[#lines + 1] = TIP_INFO .. "  " .. n .. "|r" end
   end
   return lines
 end
+IDLE.TipClick = TIP_CLICK
 IDLE.TooltipInfoLines = TooltipInfoLines
 
 
@@ -2139,12 +2149,12 @@ local function CreateMinimapButton()
     local ver = AddonVersion()
     GameTooltip:SetText(ver ~= "" and ("IDLE " .. ver) or "IDLE", 1, 0.82, 0)
     for _, ln in ipairs(TooltipInfoLines()) do
-      GameTooltip:AddLine(ln, 0.92, 0.90, 0.84, true)
+      GameTooltip:AddLine(ln, 1, 1, 1, true)
     end
-    GameTooltip:AddLine(" ", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Left click: toggle panel", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Left click and hold: drag", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Right click: Options", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine(" ", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Left click: toggle panel|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Left click and hold: drag|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Right click: Options|r", 1, 1, 1, true)
     GameTooltip:Show()
   end)
   btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2327,12 +2337,12 @@ local function CreateBar()
     local ver = AddonVersion()
     GameTooltip:SetText(ver ~= "" and ("IDLE " .. ver) or "IDLE", 1, 0.82, 0)
     for _, ln in ipairs(TooltipInfoLines()) do
-      GameTooltip:AddLine(ln, 0.92, 0.90, 0.84, true)
+      GameTooltip:AddLine(ln, 1, 1, 1, true)
     end
-    GameTooltip:AddLine(" ", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Left click: toggle panel", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Shift + left click and hold: drag", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Right click: Options", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine(" ", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Left click: toggle panel|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Shift + left click and hold: drag|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Right click: Options|r", 1, 1, 1, true)
     GameTooltip:Show()
   end)
   barFrame:SetScript("OnLeave", function() GameTooltip:Hide() end)

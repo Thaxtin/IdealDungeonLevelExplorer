@@ -40,8 +40,9 @@ local function TitanTooltipText()
     for _, ln in ipairs(IDLE.TooltipInfoLines()) do lines[#lines + 1] = ln end
   end
   lines[#lines + 1] = " "
-  lines[#lines + 1] = "Left click: toggle panel"
-  lines[#lines + 1] = "Right click: Options"
+  local click = IDLE.TipClick or "|cffb3b3b3"
+  lines[#lines + 1] = click .. "Left click: toggle panel|r"
+  lines[#lines + 1] = click .. "Right click: Options|r"
   return table.concat(lines, "\n")
 end
 
@@ -199,7 +200,7 @@ local function CreateTitanButton()
       version = ver or "",
       menuText = "Ideal Dungeon Level Explorer",
       menuTextFunction = PrepareTitanMenu,
-      tooltipTitle = "IDLE " .. (ver or ""),
+      tooltipTitle = "|cffffd100IDLE " .. (ver or "") .. "|r",  -- gold header, same as bar/minimap (Thaxtin catch 2026-12-24)
       tooltipTextFunction = TitanTooltipText,
       buttonTextFunction = TitanButtonText,
       icon = "Interface\\AddOns\\IdealDungeonLevelExplorer\\IdealEye",
