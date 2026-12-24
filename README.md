@@ -1,6 +1,6 @@
 # Ideal Dungeon Level Explorer
 
-**Status:** Published — v1.3.0 live on [CurseForge](https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer), [Wago](https://addons.wago.io/addons/ideal-dungeon-level-explorer) and [WoWInterface](https://www.wowinterface.com/downloads/info27403-IdealDungeonLevelExplorer.html).
+**Status:** Published — v1.3.1 live on [CurseForge](https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer), [Wago](https://addons.wago.io/addons/ideal-dungeon-level-explorer) and [WoWInterface](https://www.wowinterface.com/downloads/info27403-IdealDungeonLevelExplorer.html).
 
 **One and done, no quest left behind.**
 
