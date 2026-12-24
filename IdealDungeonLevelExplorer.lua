@@ -86,7 +86,7 @@ IDLE.AddonName = ADDON
 -- keep quiet diagnostic notes - anomalies only, capped, living in
 -- the addon's own store so they ride the logout upload. Stripped
 -- whole from shipping builds.
-local TEST_BUILD = false
+local TEST_BUILD = false  -- shipping build: anomaly log stripped
 local LOG_CAP = 20
 local function LogAnomaly(msg)
   if not TEST_BUILD then return end
@@ -258,7 +258,27 @@ end
 if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
 
 local ROW_H   = 16
-local VISIBLE = 22
+-- 1.3.0 panel resize (Thaxtin, 2026-12-23): handles on BOTH edges -
+-- he runs Titan at the bottom, so a bottom-only handle would make
+-- him drag the panel down toward his Titan bar to grow it; the top
+-- handle grows it up into free space, and top-Titan players use the
+-- bottom one. Height only: the 560 width fitting the longest row is
+-- settled family shape. Rows start 186 from the top and must end
+-- above the bottom band's 108 line, so usable rows are
+-- floor((height - 294) / ROW_H) - exactly 22 at the default 646.
+local PANEL_W, PANEL_H = 560, 646
+local PANEL_MIN_H = 486            -- 12 rows: half the default list
+local PANEL_MAX_ROWS = 40
+local PANEL_MAX_H = 294 + PANEL_MAX_ROWS * ROW_H   -- 934
+local PANEL_EDGE_MARGIN = 36       -- Titan bar + breathing room
+local visibleRows = 22
+local function RowsForHeight(h)
+  return math.max(12, math.min(PANEL_MAX_ROWS, math.floor((h - 294) / ROW_H)))
+end
+local function ClampPanelHeight(h)
+  if type(h) ~= "number" or IsSecret(h) then return PANEL_H end
+  return math.max(PANEL_MIN_H, math.min(PANEL_MAX_H, math.floor(h + 0.5)))
+end
 local COL = { name = 10, lc = 210, range = 248, pickup = 328, complete = 438 }
 local panel, rows = nil, {}
 local scrollOffset = 0
@@ -325,8 +345,12 @@ local function IsDone(entry)
   return type(mine) == "table" and mine[entry[1]] == true
 end
 
-local function RefreshTitan()
+-- One refresh for every readout face (Titan plugin, standalone bar):
+-- both call sites (Done toggle, PLAYER_LEVEL_UP) land here, so the
+-- faces can never disagree about the count.
+local function RefreshReadouts()
   if IDLE.RefreshTitan then IDLE.RefreshTitan() end
+  if IDLE.RefreshBar then IDLE.RefreshBar() end
 end
 
 local function ToggleDone(entry)
@@ -336,7 +360,7 @@ local function ToggleDone(entry)
   if type(IdealDungeonLevelExplorerDB.doneByChar[key]) ~= "table" then IdealDungeonLevelExplorerDB.doneByChar[key] = {} end
   local mine = IdealDungeonLevelExplorerDB.doneByChar[key]
   mine[entry[1]] = not mine[entry[1]] or nil
-  RefreshTitan()
+  RefreshReadouts()
   return mine[entry[1]] == true
 end
 
@@ -616,7 +640,7 @@ local function RefreshRows()
   end
   local closing = legacyMode and {} or ClosingSoon(lvl)
   local offset = scrollOffset
-  for i = 1, VISIBLE do
+  for i = 1, visibleRows do
     local row = rows[i]
     if legacyMode then
       local item = legacyDisplay[offset + i]
@@ -701,6 +725,10 @@ local function RefreshRows()
         row:Hide()
       end
     end
+  end
+  for i = visibleRows + 1, #rows do
+    rows[i].entry = nil
+    rows[i]:Hide()
   end
 end
 IDLE.RefreshRows = RefreshRows
@@ -800,6 +828,9 @@ local function CheckLevelNotifications(newLevel)
     if #flagged > 0 then
       text = text .. " - Legacy: " .. table.concat(flagged, ", ")
         .. (#flagged == 1 and " is" or " are") .. " now in your window"
+      -- TEST BUILD ONLY: one log line settles the flag's live
+      -- proof from the file at the next qualifying ding.
+      LogAnomaly("legacy-flag: " .. table.concat(flagged, ", "))
     end
     NotifyCenter(text)
   end
@@ -811,6 +842,7 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.3.0", "New: IDLE has its own bar. The ready count now sits on a small bar of IDLE's own, on screen whether or not you run Titan Panel - same readout, same tooltip, same clicks: left click opens the panel, right click is Options, with a Show bar tick in the menu to show or hide the bar. The old middle click is gone from all three. Shift + left click and hold drags it where you want it, and it remembers the spot. Don't want it? Hide it with /idle bar, the Show bar tick in the panel, or the Show bar tick in either right-click menu - and bring it back the same way. The panel itself now resizes: drag the grip marks on its top or bottom edge to make it taller or shorter, and it remembers the height." },
   { "1.2.0", "New: the dungeon list now carries a Legacy column - LC1, LC2, LC3 for the Legacy Challenge tiers, read from the game itself, and a tag lights up when your account's Legacy Challenges show that dungeon complete. An All / Legacy toggle on the legend row swaps the list to the Legacy view: every challenge with its dungeons and checkmarks, and IDLE's levels beside them. A Legacy Challenges button beside the Dungeons tab opens the game's own Legacy window - the Titan and minimap buttons open it too, with a middle click. The panel also names the next level where the list changes, the window dungeon that closes soonest is bracketed » like this «, and a level-up notice flags a Legacy dungeon entering your window. Level-up notices are banner and sound only now - nothing prints to your chat. Fixed: Done marks from before the settings-store move now carry across on their own, and your marks are kept under your character's full name, surname included." },
   { "1.1.0", "Fixed: the Titan readout could sit on your old level right after a ding - it now updates with the level you just gained. The Titan button's right-click menu opens now, the tabs live inside the panel in the family style, and the AddOns list shows the Ideal seal; the crimson pupil stays on the minimap button and the Titan readout. The minimap button also gains a right-click menu, and dragging it no longer opens the panel by accident. In Titan Panel's plugin menu, IDLE now files under its own Ideal heading. The About and What's New pages now stop scrolling at the end of their text instead of letting it scroll away, and start right under the tabs. The Titan tooltip shows its name once." },
   { "1.0.0", "New icon: the crimson pupil. The minimap button and the Titan readout now wear IDLE's own crimson-and-gold pupil, drawn for the addon - the borrowed green eye and the old gold eye are retired." },
@@ -934,7 +966,7 @@ end
 local function SetScrollOffset(value)
   if panel and panel.viewMode == "legacy" then BuildLegacyDisplay() end
   local total = (panel and panel.viewMode == "legacy") and #legacyDisplay or #DATA
-  local maxOffset = math.max(0, total - VISIBLE)
+  local maxOffset = math.max(0, total - visibleRows)
   scrollOffset = math.min(maxOffset, math.max(0, value))
   RefreshRows()
   if panel and panel.listBar then
@@ -970,7 +1002,19 @@ end
 
 local function CreatePanel()
   panel = CreateFrame("Frame", "IdealDungeonLevelPanel", UIParent, "BackdropTemplate")
-  panel:SetSize(560, 646)
+  -- Saved height (1.3.0 resize): absent = the default 646. The
+  -- opening size is screen-clamped so a height saved on a taller
+  -- screen cannot open centred under a Titan bar on a shorter one;
+  -- the saved value itself is left alone. The sanity floor on the
+  -- screen read keeps a stubbed/odd height from shrinking the panel.
+  local startH = ClampPanelHeight(IdealDungeonLevelExplorerDB.panelHeight)
+  local screenH = UIParent and UIParent.GetHeight and UIParent:GetHeight()
+  if type(screenH) == "number" and not IsSecret(screenH)
+      and screenH > PANEL_MIN_H + 2 * PANEL_EDGE_MARGIN then
+    startH = math.min(startH, math.floor(screenH - 2 * PANEL_EDGE_MARGIN))
+  end
+  panel:SetSize(PANEL_W, startH)
+  visibleRows = RowsForHeight(startH)
   panel:SetPoint("CENTER")
   panel:SetBackdrop({
     bgFile   = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
@@ -1223,7 +1267,10 @@ local function CreatePanel()
   -- an offset integer, and the mouse wheel — no scroll template.
   local list = CreateFrame("Frame", nil, panel)
   list:SetPoint("TOPLEFT", 24, -186)
-  list:SetPoint("BOTTOMRIGHT", -24, 66)
+  -- Bottom at the rows' own 108 line, not 66: the mouse-enabled
+  -- list frame extending to 66 covered the Show bar tick (76-98)
+  -- and ate its clicks (Thaxtin's live catch, 2026-12-24).
+  list:SetPoint("BOTTOMRIGHT", -24, 108)
   list:EnableMouse(true)
   list:EnableMouseWheel(true)
   list:SetScript("OnMouseWheel", function(self, delta)
@@ -1231,7 +1278,7 @@ local function CreatePanel()
   end)
   panel.list = list
 
-  for i = 1, VISIBLE do
+  for i = 1, PANEL_MAX_ROWS do
     local row = CreateFrame("Frame", nil, list)
     row:SetSize(494, ROW_H)
     row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
@@ -1264,7 +1311,7 @@ local function CreatePanel()
         OpenInJournal(self.entry)
       end
     end)
-    if i < VISIBLE then
+    if i < PANEL_MAX_ROWS then
       local sep = row:CreateTexture(nil, "ARTWORK")
       sep:SetPoint("BOTTOMLEFT", 2, 0)
       sep:SetPoint("BOTTOMRIGHT", -2, 0)
@@ -1277,6 +1324,7 @@ local function CreatePanel()
     row.pickup   = Cell(COL.pickup, 105)
     row.complete = Cell(COL.complete, 52)
     rows[i] = row
+    if i > visibleRows then row:Hide() end
   end
 
   -- 1.6.8: visible scrollbar for the dungeon list (family SOP
@@ -1285,9 +1333,10 @@ local function CreatePanel()
   -- wheel on the list keeps working as before.
   local listBar = CreateFrame("Slider", nil, panel)
   listBar:SetOrientation("VERTICAL")
-  listBar:SetSize(10, 352)
+  listBar:SetWidth(10)
   listBar:SetPoint("TOPLEFT", 524, -186)
-  listBar:SetMinMaxValues(0, math.max(0, #DATA - VISIBLE))
+  listBar:SetPoint("BOTTOMLEFT", 524, 108)
+  listBar:SetMinMaxValues(0, math.max(0, #DATA - visibleRows))
   listBar:SetValueStep(1)
   listBar:SetValue(0)
   local listThumb = listBar:CreateTexture(nil, "OVERLAY")
@@ -1343,6 +1392,23 @@ local function CreatePanel()
   panel.minimapLabel = minimapLabel
   panel.minimapBox = minimapBox
 
+  -- 1.3.0: Show-bar tick (Thaxtin, 2026-12-23) - the standalone
+  -- bar's panel face. The click lands in FlipBarShow, the one bar
+  -- write every surface shares (slash, both menus, this tick), so
+  -- the store, the bar and this tick can never disagree.
+  local barBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  barBox:SetSize(22, 22)
+  barBox:SetPoint("BOTTOMRIGHT", -20, 76)
+  barBox:SetScript("OnClick", function(self)
+    if IDLE.FlipBarShow then IDLE.FlipBarShow() end
+  end)
+  local barLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  barLabel:SetPoint("RIGHT", barBox, "LEFT", -2, 0)
+  barLabel:SetText("Show bar")
+  barLabel:SetTextColor(0.92, 0.90, 0.84)
+  panel.barLabel = barLabel
+  panel.barBox = barBox
+
   local status = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   status:SetPoint("TOPLEFT", 146, -103)  -- beside the view toggles (Thaxtin, 2026-12-20): the headline count was getting lost in the bottom stack
   status:SetJustifyH("LEFT")
@@ -1390,8 +1456,9 @@ local function CreatePanel()
     sf:EnableMouseWheel(true)
     local bar = CreateFrame("Slider", nil, page)
     bar:SetOrientation("VERTICAL")
-    bar:SetSize(10, 396)
+    bar:SetWidth(10)
     bar:SetPoint("TOPRIGHT", 0, 0)
+    bar:SetPoint("BOTTOMRIGHT", 0, 0)
     bar:SetMinMaxValues(0, 0)
     bar:SetValueStep(1)
     bar:SetValue(0)
@@ -1526,8 +1593,9 @@ local function CreatePanel()
       return eb
     end
     Block("|cffffd200Ideal Dungeon Level Explorer" .. v .. "|r", "GameFontNormalLarge")
+    Block("One and done, no quest left behind.", nil, 1, 0.87, 0.60)
     Block("Thaxtin, author of the Ideal addons")
-    Block("Open with /idle, the minimap eye button, or the Titan Panel readout.")
+    Block("Open with /idle, the minimap eye button, the bar, or the Titan Panel readout.")
     Block("Alliance & Horde levels verified Dec 3, 2026", nil, 1, 0.87, 0.60)
     Block("For full instructions, questions, or to report a problem, see this addon's page on CurseForge:")
     CopyBlock("https://www.curseforge.com/wow/addons/ideal-dungeon-level-explorer")
@@ -1615,6 +1683,8 @@ local function CreatePanel()
     SetVis(panel.notifyLabel, list)
     SetVis(panel.minimapBox, list)
     SetVis(panel.minimapLabel, list)
+    SetVis(panel.barBox, list)
+    SetVis(panel.barLabel, list)
     SetVis(panel.status, list)
     SetVis(panel.nextChange, list)
     dungeonsTab.label:SetTextColor(0.70, 0.64, 0.55)
@@ -1645,6 +1715,128 @@ local function CreatePanel()
   aboutTab:SetScript("OnClick", function() ShowView("about") end)
   ShowView("dungeons")
 
+  -- 1.3.0 resize handles (Thaxtin, 2026-12-23): grip strips on BOTH
+  -- edges. Bottom drag keeps the top edge fixed; top drag keeps the
+  -- bottom edge fixed - so a bottom-Titan player grows the panel UP
+  -- away from his bar and a top-Titan player grows it DOWN. Growth
+  -- clamps so the moving edge stops PANEL_EDGE_MARGIN short of the
+  -- screen edge: neither edge can slide under a Titan bar. Height
+  -- saves to the store; position does not (it never has - the panel
+  -- opens CENTER every login, at the saved height).
+  local resizeDrag = nil
+  local function EdgeNum(v)
+    if type(v) == "number" and not IsSecret(v) then return v end
+    return nil
+  end
+  local function CursorY()
+    if type(GetCursorPosition) ~= "function" then return nil end
+    local _, y = GetCursorPosition()
+    if type(y) ~= "number" or IsSecret(y) then return nil end
+    local scale = UIParent and UIParent.GetEffectiveScale
+      and UIParent:GetEffectiveScale()
+    if type(scale) ~= "number" or IsSecret(scale) or scale <= 0 then
+      scale = 1
+    end
+    return y / scale
+  end
+  local function ApplyPanelHeight(h)
+    h = ClampPanelHeight(h)
+    panel:SetSize(PANEL_W, h)
+    local vr = RowsForHeight(h)
+    if vr ~= visibleRows then
+      visibleRows = vr
+      -- Reclamp the offset against the new row count and refresh:
+      -- growing can strand the offset past the new max, shrinking
+      -- can hide rows the offset assumed visible.
+      SetScrollOffset(scrollOffset)
+    end
+    if panel.whatsNew then panel.whatsNew.SyncBar() end
+    if panel.about then panel.about.SyncBar() end
+    return h
+  end
+  local function BeginResize(edge)
+    local cy = CursorY()
+    if not cy then return end
+    local left = EdgeNum(panel:GetLeft())
+    local fixed = (edge == "bottom") and EdgeNum(panel:GetTop())
+      or EdgeNum(panel:GetBottom())
+    -- Re-anchor on the fixed edge so only the dragged edge moves.
+    -- (WoW coordinates run bottom-up: GetTop/GetBottom are heights
+    -- above the screen's bottom edge.)
+    if left and fixed then
+      panel:ClearAllPoints()
+      if edge == "bottom" then
+        panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, fixed)
+      else
+        panel:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, fixed)
+      end
+    end
+    local screenH = EdgeNum(UIParent and UIParent:GetHeight())
+    local maxH = PANEL_MAX_H
+    if screenH and fixed then
+      if edge == "bottom" then
+        maxH = math.min(maxH, fixed - PANEL_EDGE_MARGIN)
+      else
+        maxH = math.min(maxH, (screenH - PANEL_EDGE_MARGIN) - fixed)
+      end
+    end
+    resizeDrag = { edge = edge, startY = cy,
+      startH = panel:GetHeight(),
+      maxH = math.max(PANEL_MIN_H, maxH) }
+  end
+  local function UpdateResize()
+    if not resizeDrag then return end
+    local cy = CursorY()
+    if not cy then return end
+    local dy = cy - resizeDrag.startY
+    local h = (resizeDrag.edge == "bottom")
+      and (resizeDrag.startH - dy) or (resizeDrag.startH + dy)
+    ApplyPanelHeight(math.min(resizeDrag.maxH, h))
+  end
+  local function EndResize()
+    if not resizeDrag then return end
+    resizeDrag = nil
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then
+      IdealDungeonLevelExplorerDB = {}
+    end
+    IdealDungeonLevelExplorerDB.panelHeight = panel:GetHeight()
+  end
+  local function ResizeHandle(edge)
+    local grip = CreateFrame("Button", nil, panel)
+    grip:SetHeight(10)
+    if edge == "bottom" then
+      grip:SetPoint("BOTTOMLEFT", 0, 0)
+      grip:SetPoint("BOTTOMRIGHT", 0, 0)
+    else
+      grip:SetPoint("TOPLEFT", 0, 0)
+      -- Inset on the right: the strip must never cover the close
+      -- button (TOPRIGHT -6,-6, 24 wide).
+      grip:SetPoint("TOPRIGHT", -36, 0)
+    end
+    local lvl = EdgeNum(panel:GetFrameLevel())
+    if lvl then grip:SetFrameLevel(lvl + 5) end
+    for i = -1, 1 do
+      local d = HouseDiamond(grip, 5)
+      d:SetPoint("CENTER", i * 10, 0)
+    end
+    grip:EnableMouse(true)
+    grip:RegisterForDrag("LeftButton")
+    grip:SetScript("OnDragStart", function() BeginResize(edge) end)
+    grip:SetScript("OnDragStop", function() EndResize() end)
+    grip:SetScript("OnUpdate", function()
+      if resizeDrag and resizeDrag.edge == edge then UpdateResize() end
+    end)
+    grip:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+      GameTooltip:SetText("Drag to resize the panel", 1, 0.87, 0.60)
+      GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return grip
+  end
+  panel.resizeTop = ResizeHandle("top")
+  panel.resizeBottom = ResizeHandle("bottom")
+
   panel:SetScript("OnShow", function()
     -- Text pages reset to the top whenever the panel re-shows
     -- (family standard; HQ gate bounce 2026-12-21).
@@ -1655,6 +1847,9 @@ local function CreatePanel()
     end
     if panel.minimapBox then
       panel.minimapBox:SetChecked(not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.showMinimap == false))
+    end
+    if panel.barBox then
+      panel.barBox:SetChecked(not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.showBar == false))
     end
     RefreshRows()
     if PlaySound then pcall(PlaySound, 856) end  -- quest-log page turn
@@ -1831,6 +2026,17 @@ end
 IDLE.TooltipInfoLines = TooltipInfoLines
 
 
+-- The Options menu entries every button surface shares (SOP S17
+-- mirror standard): Open Panel, the Notify tick, the Show bar tick.
+-- Defined with the bar below; forward-declared here so the minimap
+-- menu (built inside CreateMinimapButton) and the bar menu add the
+-- exact same entries from one builder. The minimap hide stays out
+-- of every menu (family ruling, 2026-12-19) - the panel tick is its
+-- only hide. The bar tick rides the menus because the bar is a
+-- readout face like Titan's, and IGOLD's bar hides/unhides from its
+-- button surfaces (Thaxtin, 2026-12-23).
+local AddOptionsEntries
+
 local btn
 
 local function CreateMinimapButton()
@@ -1839,7 +2045,7 @@ local function CreateMinimapButton()
   btn:SetSize(32, 32)
   btn:SetFrameStrata("MEDIUM")
   btn:SetFrameLevel(8)
-  btn:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+  btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   btn:RegisterForDrag("LeftButton")
 
   local icon = btn:CreateTexture(nil, "BACKGROUND")
@@ -1896,11 +2102,10 @@ local function CreateMinimapButton()
     PlaceButton()
   end)
   -- The minimap right-click menu (one-click rule / SOP section
-  -- 17, on IMOB's shipped UIDropDownMenu construction): Open
-  -- Panel and the Notify toggle - the same entries the Titan
-  -- menu carries. NO Hide entry (family ruling, 2026-12-19):
-  -- menus carry no hide at all; the panel's "Show minimap
-  -- button" tick is the only hide.
+  -- 17, on IMOB's shipped UIDropDownMenu construction): the shared
+  -- entries from AddOptionsEntries - Open Panel, Notify, Show bar.
+  -- No minimap Hide entry (family ruling, 2026-12-19): the panel's
+  -- "Show minimap button" tick is the minimap button's only hide.
   -- The one notify write every surface shares (SOP S17 mirror
   -- standard, 2026-12-20): the panel tick, the minimap menu and
   -- the Titan menu all land here, so each writes exactly what
@@ -1919,16 +2124,7 @@ local function CreateMinimapButton()
     if not minimapMenu then
       minimapMenu = CreateFrame("Frame", "IdealDungeonLevelExplorerMinimapMenu", UIParent, "UIDropDownMenuTemplate")
       UIDropDownMenu_Initialize(minimapMenu, function()
-        local info = UIDropDownMenu_CreateInfo()
-        info.text = "Open Panel"
-        info.notCheckable = true
-        info.func = function() TogglePanel() end
-        UIDropDownMenu_AddButton(info)
-        info = UIDropDownMenu_CreateInfo()
-        info.text = "Notify on level-up"
-        info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
-        info.func = function() FlipNotify() end
-        UIDropDownMenu_AddButton(info)
+        if AddOptionsEntries then AddOptionsEntries() end
       end)
     end
     ToggleDropDownMenu(1, nil, minimapMenu, btn, 0, 0)
@@ -1936,7 +2132,6 @@ local function CreateMinimapButton()
   btn:SetScript("OnClick", function(self, button)
     if self.dragMoved then self.dragMoved = false; return end
     if button == "RightButton" then ToggleMinimapMenu()
-    elseif button == "MiddleButton" then IDLE.OpenLegacyChallenges()
     else TogglePanel() end
   end)
   btn:SetScript("OnEnter", function(self)
@@ -1949,7 +2144,6 @@ local function CreateMinimapButton()
     GameTooltip:AddLine(" ", 0.7, 0.7, 0.7, true)
     GameTooltip:AddLine("Left click: toggle panel", 0.7, 0.7, 0.7, true)
     GameTooltip:AddLine("Left click and hold: drag", 0.7, 0.7, 0.7, true)
-    GameTooltip:AddLine("Middle click: Legacy Challenges", 0.7, 0.7, 0.7, true)
     GameTooltip:AddLine("Right click: Options", 0.7, 0.7, 0.7, true)
     GameTooltip:Show()
   end)
@@ -1961,6 +2155,194 @@ local function CreateMinimapButton()
   end
 end
 
+-- ===== Standalone bar (1.3.0, Thaxtin, 2026-12-23) =====
+-- IDLE's own readout bar, set up like IGOLD's: on screen by
+-- default, never hides itself (Titan present or not - a player may
+-- run Titan and still want IDLE on its own bar), shift-left-click
+-- drags it with the position saved, and every surface carries the
+-- same click map and tooltip as the minimap and Titan buttons
+-- (SOP S17/S19). Hide/unhide: /idle bar, the panel's Show bar
+-- tick, or the Show bar tick in either Options menu - one write,
+-- FlipBarShow, exactly as FlipNotify is the one notify write.
+-- Created at PLAYER_LOGIN, not file scope (the X4 lesson).
+local barFrame
+
+local function BarShown()
+  return not (type(IdealDungeonLevelExplorerDB) == "table"
+    and IdealDungeonLevelExplorerDB.showBar == false)
+end
+
+local function ApplyBarVisibility()
+  if not barFrame then return end
+  if BarShown() then barFrame:Show() else barFrame:Hide() end
+end
+
+local function FlipBarShow()
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+  IdealDungeonLevelExplorerDB.showBar = (IdealDungeonLevelExplorerDB.showBar == false)
+  ApplyBarVisibility()
+  if panel and panel.barBox then panel.barBox:SetChecked(IdealDungeonLevelExplorerDB.showBar) end
+  NotifyChat("|cff33ff99IDLE:|r bar " .. (IdealDungeonLevelExplorerDB.showBar and "ON" or "OFF"))
+end
+IDLE.FlipBarShow = FlipBarShow
+
+-- The shared Options entries (forward-declared above the minimap
+-- button): the minimap menu and the bar menu both build from here,
+-- so the two menus can never drift. Checked state reads the store
+-- at menu-open time (the initialize function runs per open).
+AddOptionsEntries = function()
+  local info = UIDropDownMenu_CreateInfo()
+  info.text = "Open Panel"
+  info.notCheckable = true
+  info.func = function() TogglePanel() end
+  UIDropDownMenu_AddButton(info)
+  info = UIDropDownMenu_CreateInfo()
+  info.text = "Notify on level-up"
+  info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
+  info.func = function() if IDLE.FlipNotify then IDLE.FlipNotify() end end
+  UIDropDownMenu_AddButton(info)
+  info = UIDropDownMenu_CreateInfo()
+  info.text = "Show bar"
+  info.checked = BarShown()
+  info.func = function() FlipBarShow() end
+  UIDropDownMenu_AddButton(info)
+end
+
+local function UpdateBarText()
+  if not barFrame or not barFrame.readout then return end
+  local ready = WindowEntries()
+  barFrame.readout:SetText(string.format("IDLE: %d ready", #ready))
+  -- Width follows the text (the count's digit width changes), with
+  -- room for the eye and padding; never narrower than the house
+  -- button feel.
+  local w = 120
+  local ok, sw = pcall(function() return barFrame.readout:GetStringWidth() end)
+  if ok and type(sw) == "number" and sw > 0 then w = math.max(120, sw + 44) end
+  barFrame:SetWidth(w)
+end
+IDLE.RefreshBar = UpdateBarText
+
+local function PlaceBar()
+  if not barFrame then return end
+  local db = IdealDungeonLevelExplorerDB
+  barFrame:ClearAllPoints()
+  if type(db) == "table" and type(db.barPoint) == "string"
+      and type(db.barRelPoint) == "string"
+      and type(db.barX) == "number" and type(db.barY) == "number" then
+    barFrame:SetPoint(db.barPoint, UIParent, db.barRelPoint, db.barX, db.barY)
+  else
+    -- Default: top centre, below where a Titan top bar sits, so the
+    -- bar is visible on first load with or without Titan.
+    barFrame:SetPoint("TOP", UIParent, "TOP", 0, -28)
+  end
+end
+
+local barMenu
+local function ToggleBarMenu()
+  if not barMenu then
+    barMenu = CreateFrame("Frame", "IdealDungeonLevelExplorerBarMenu", UIParent, "UIDropDownMenuTemplate")
+    UIDropDownMenu_Initialize(barMenu, function()
+      if AddOptionsEntries then AddOptionsEntries() end
+    end)
+  end
+  ToggleDropDownMenu(1, nil, barMenu, barFrame, 0, 0)
+end
+
+local function CreateBar()
+  if barFrame then return end
+  barFrame = CreateFrame("Button", "IdealDungeonLevelBar", UIParent, "BackdropTemplate")
+  barFrame:SetSize(140, 24)
+  barFrame:SetFrameStrata("MEDIUM")
+  barFrame:SetClampedToScreen(true)
+  barFrame:SetMovable(true)
+  barFrame:EnableMouse(true)
+  barFrame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  barFrame:RegisterForDrag("LeftButton")
+  HouseBackdrop(barFrame, 0.23, 0.06, 0.05, HOUSE_EDGE)
+
+  local icon = barFrame:CreateTexture(nil, "ARTWORK")
+  icon:SetSize(16, 16)
+  icon:SetPoint("LEFT", 6, 0)
+  icon:SetTexture("Interface\\AddOns\\IdealDungeonLevelExplorer\\IdealEye")
+
+  local readout = barFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  readout:SetPoint("LEFT", icon, "RIGHT", 5, 0)
+  readout:SetJustifyH("LEFT")
+  readout:SetTextColor(0.92, 0.90, 0.84)
+  barFrame.readout = readout
+
+  local hi = barFrame:CreateTexture()
+  hi:SetAllPoints(barFrame)
+  hi:SetColorTexture(1, 0.85, 0.4, 0.16)
+  barFrame:SetHighlightTexture(hi)
+  local pu = barFrame:CreateTexture()
+  pu:SetAllPoints(barFrame)
+  pu:SetColorTexture(0, 0, 0, 0.28)
+  barFrame:SetPushedTexture(pu)
+
+  -- Shift-left-click drags (IGOLD's shape); a plain left click is
+  -- the panel toggle, so dragging must ask for the shift. The drag
+  -- guard mirrors the minimap button's: a drag that moved is not
+  -- a click.
+  barFrame:SetScript("OnDragStart", function(self)
+    if IsShiftKeyDown and IsShiftKeyDown() then
+      self.dragging = true
+      self.dragMoved = false
+      local cx, cy = self:GetCenter()
+      self.dragStartX, self.dragStartY = cx, cy
+      self:StartMoving()
+    end
+  end)
+  barFrame:SetScript("OnUpdate", function(self)
+    if not self.dragging then return end
+    local cx, cy = self:GetCenter()
+    if cx and self.dragStartX
+        and (math.abs(cx - self.dragStartX) > 2 or math.abs(cy - self.dragStartY) > 2) then
+      self.dragMoved = true
+    end
+  end)
+  barFrame:SetScript("OnDragStop", function(self)
+    if not self.dragging then return end
+    self.dragging = false
+    self:StopMovingOrSizing()
+    local point, _, relPoint, x, y = self:GetPoint(1)
+    if type(point) == "string" and type(relPoint) == "string"
+        and type(x) == "number" and type(y) == "number"
+        and not IsSecret(x) and not IsSecret(y) then
+      if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+      IdealDungeonLevelExplorerDB.barPoint = point
+      IdealDungeonLevelExplorerDB.barRelPoint = relPoint
+      IdealDungeonLevelExplorerDB.barX = x
+      IdealDungeonLevelExplorerDB.barY = y
+    end
+  end)
+
+  barFrame:SetScript("OnClick", function(self, button)
+    if self.dragMoved then self.dragMoved = false; return end
+    if button == "RightButton" then ToggleBarMenu()
+    else TogglePanel() end
+  end)
+  barFrame:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+    local ver = AddonVersion()
+    GameTooltip:SetText(ver ~= "" and ("IDLE " .. ver) or "IDLE", 1, 0.82, 0)
+    for _, ln in ipairs(TooltipInfoLines()) do
+      GameTooltip:AddLine(ln, 0.92, 0.90, 0.84, true)
+    end
+    GameTooltip:AddLine(" ", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Left click: toggle panel", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Shift + left click and hold: drag", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("Right click: Options", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  barFrame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  PlaceBar()
+  UpdateBarText()
+  ApplyBarVisibility()
+end
+IDLE.CreateBar = CreateBar
+
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("PLAYER_LOGIN")
 loader:RegisterEvent("PLAYER_LEVEL_UP")
@@ -1971,6 +2353,7 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     AnnounceUpdate()
     if IdealDungeonLevelExplorerDB.notify == nil then IdealDungeonLevelExplorerDB.notify = true end
     CreateMinimapButton()
+    CreateBar()
     if IDLE.CreateTitanButton then IDLE.CreateTitanButton() end
   elseif event == "PLAYER_LEVEL_UP" then
     if type(arg1) == "number" and not IsSecret(arg1) then
@@ -1983,7 +2366,7 @@ loader:SetScript("OnEvent", function(self, event, arg1)
       end
     end
     CheckLevelNotifications(carriedLevel)
-    RefreshTitan()
+    RefreshReadouts()
     if panel and panel:IsShown() then RefreshRows() end
   end
 end)
@@ -2006,6 +2389,8 @@ SlashCmdList["IDEALDUNGEONLEVEL"] = function(msg)
     panel:Show()
   elseif string.find(msg, "test", 1, true) then
     TestNotifications()
+  elseif string.find(msg, "bar", 1, true) then
+    FlipBarShow()
   elseif string.find(msg, "notify", 1, true) then
     if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
     if string.find(msg, "off", 1, true) then

@@ -2,6 +2,12 @@
 
 The single source for this addon's release notes. The in-game What's New tab and the store listings draw from the current entry here. This file carries the published line only: each release's changes since the one before it.
 
+## 1.3.0
+- **IDLE's own bar:** the ready count now sits on a small standalone bar, on screen by default whether or not Titan Panel is running — the same readout, tooltip and clicks as the Titan and minimap buttons (left click panel, middle click Legacy Challenges, right click Options). Shift + left click and hold drags it; the position is saved. Hide or bring it back with `/idle bar`, the panel's Show bar tick, or the Show bar tick in either right-click menu. The bar never hides itself.
+- **Hook line:** the addon's one-liner is now "One and done, no quest left behind." — in the store summaries, the .toc notes and under the title on the About tab.
+- **Resizable panel:** drag the grip marks on the panel's top or bottom edge to make it taller or shorter — more dungeons on screen at once, or a smaller panel. The height is remembered. Both edges carry a handle, so the panel grows away from your Titan Panel bar whichever end of the screen it sits on, and neither edge can slide underneath it.
+- **Clicks:** middle click is gone from the Titan readout, minimap button and bar. The bar shows or hides from the Show bar tick in any right-click menu, the panel tick, or /idle bar.
+
 ## 1.2.0
 - **Legacy column:** the dungeon list gains an LC column — LC1, LC2, LC3 for the Legacy Challenge tiers, read from the game itself (never a hard-coded list), and a tag lights when your account's Legacy Challenges show that dungeon complete. Display only: Legacy state never writes a Done mark.
 - **Legacy view:** an All / Legacy toggle on the legend row swaps the list to the challenges themselves — criteria as the game words them, grouped by challenge, with real completion state and IDLE's pickup/complete levels beside every dungeon that maps to exactly one.

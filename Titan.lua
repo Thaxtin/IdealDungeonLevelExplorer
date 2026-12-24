@@ -41,7 +41,6 @@ local function TitanTooltipText()
   end
   lines[#lines + 1] = " "
   lines[#lines + 1] = "Left click: toggle panel"
-  lines[#lines + 1] = "Middle click: Legacy Challenges"
   lines[#lines + 1] = "Right click: Options"
   return table.concat(lines, "\n")
 end
@@ -79,6 +78,16 @@ local function PrepareTitanMenu()
     info.text = "Notify on level-up"
     info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
     info.func = function() if IDLE.FlipNotify then IDLE.FlipNotify() end end
+    pcall(TitanPanelRightClickMenu_AddButton, info)
+  end
+  -- 1.3.0: the Show bar tick mirrors here too (SOP S17) - the bar
+  -- is a readout face like this button, and its hide/unhide rides
+  -- every button surface. Same store, same flip (IDLE.FlipBarShow).
+  if type(TitanPanelRightClickMenu_AddButton) == "function" then
+    local info = {}
+    info.text = "Show bar"
+    info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.showBar == false)
+    info.func = function() if IDLE.FlipBarShow then IDLE.FlipBarShow() end end
     pcall(TitanPanelRightClickMenu_AddButton, info)
   end
   if type(TitanPanelRightClickMenu_AddControlVars) == "function" then
@@ -212,7 +221,6 @@ local function CreateTitanButton()
     end)
     btn:SetScript("OnClick", function(self, button)
       if button == "LeftButton" and IDLE.TogglePanel then IDLE.TogglePanel() end
-      if button == "MiddleButton" and IDLE.OpenLegacyChallenges then IDLE.OpenLegacyChallenges() end
       if type(TitanPanelButton_OnClick) == "function" then
         pcall(TitanPanelButton_OnClick, self, button)
       end
