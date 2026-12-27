@@ -842,6 +842,7 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.3.2", "The About page addresses now sit in gold boxes you can click to copy, and the family list is current. The minimap eye sits properly in its ring, and flipping the ticks no longer prints to chat." },
   { "1.3.1", "The bar, minimap and Titan tooltips now wear identical colours." },
   { "1.3.0", "New: IDLE has its own bar. The ready count now sits on a small bar of IDLE's own, on screen whether or not you run Titan Panel - same readout, same tooltip, same clicks: left click opens the panel, right click is Options, with a Show bar tick in the menu to show or hide the bar. The old middle click is gone from all three. Shift + left click and hold drags it where you want it, and it remembers the spot. Don't want it? Hide it with /idle bar, the Show bar tick in the panel, or the Show bar tick in either right-click menu - and bring it back the same way. The panel itself now resizes: drag the grip marks on its top or bottom edge to make it taller or shorter, and it remembers the height." },
   { "1.2.0", "New: the dungeon list now carries a Legacy column - LC1, LC2, LC3 for the Legacy Challenge tiers, read from the game itself, and a tag lights up when your account's Legacy Challenges show that dungeon complete. An All / Legacy toggle on the legend row swaps the list to the Legacy view: every challenge with its dungeons and checkmarks, and IDLE's levels beside them. A Legacy Challenges button beside the Dungeons tab opens the game's own Legacy window - the Titan and minimap buttons open it too, with a middle click. The panel also names the next level where the list changes, the window dungeon that closes soonest is bracketed » like this «, and a level-up notice flags a Legacy dungeon entering your window. Level-up notices are banner and sound only now - nothing prints to your chat. Fixed: Done marks from before the settings-store move now carry across on their own, and your marks are kept under your character's full name, surname included." },
@@ -1361,7 +1362,6 @@ local function CreatePanel()
   notifyBox:SetScript("OnClick", function(self)
     if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
     IdealDungeonLevelExplorerDB.notify = self:GetChecked() and true or false
-    NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
   end)
   local notifyLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   notifyLabel:SetPoint("RIGHT", notifyBox, "LEFT", -2, 0)
@@ -1384,7 +1384,6 @@ local function CreatePanel()
     if b then
       if IdealDungeonLevelExplorerDB.showMinimap then b:Show() else b:Hide() end
     end
-    NotifyChat("|cff33ff99IDLE:|r minimap button " .. (IdealDungeonLevelExplorerDB.showMinimap and "ON" or "OFF"))
   end)
   local minimapLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   minimapLabel:SetPoint("RIGHT", minimapBox, "LEFT", -2, 0)
@@ -1578,18 +1577,35 @@ local function CreatePanel()
     -- CurseForge address as copyable text, the licence, the family
     -- list with the author page address, the What's New pointer.
     local function CopyBlock(address)
-      local eb = CreateFrame("EditBox", nil, child)
+      local eb = CreateFrame("EditBox", nil, child, "BackdropTemplate")
       eb:SetPoint("TOPLEFT", 0, -y)
-      eb:SetSize(492, 16)
+      eb:SetSize(492, 20)
       eb:SetFontObject("GameFontNormal")
       eb:SetTextColor(1, 0.87, 0.60)
       eb:SetAutoFocus(false)
       eb:SetText(address)
       eb:SetCursorPosition(0)
+      -- Gold-box field (SOP section 9, 2026-12-26): gold border,
+      -- click selects for copy, typing locked - any change snaps
+      -- back to the address (select/copy only).
+      eb:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+      eb:SetBackdropBorderColor(1, 0.82, 0.25, 0.9)
+      eb:SetTextInsets(4, 4, 0, 0)
+      local locking = false
+      eb:SetScript("OnTextChanged", function(self)
+        if locking then return end
+        if self:GetText() ~= address then
+          locking = true
+          self:SetText(address)
+          self:HighlightText()
+          locking = false
+        end
+      end)
       eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-      eb:SetScript("OnEditFocusLost", function(self) self:SetText(address) end)
+      eb:SetScript("OnMouseUp", function(self) self:HighlightText() end)
+      eb:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
       eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-      y = y + 16 + 14
+      y = y + 20 + 14
       blocks[#blocks + 1] = eb
       return eb
     end
@@ -1605,8 +1621,11 @@ local function CreatePanel()
     CopyBlock("https://www.curseforge.com/members/IdealThaxtin")
     Block("|cffffd200Ideal Reminder System (IRS)|r — Buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type.")
     Block("|cffffd200Ideal Monster Observation Bank (IMOB)|r — Quietly learns the truth about WoW Forever mobs — what they cast, what they drop, and whether they run — from real fights, and banks it for your tooltips.")
-    Block("|cffffd200Ideal Gold Overview, Live Display (IGOLD)|r — Your gold, day by day: today's net, yesterday, this week and this month, every character's balance and the all-characters total.")
+    Block("|cffffd200Ideal Talent Comparison Helper (ITCH)|r — Shows you, in plain English, exactly what a talent or Legacy build does — every effect, with real numbers — and compares two builds side by side so you can see what you would gain and what you would lose.")
+    Block("|cffffd200Ideal Gold Overview, Live Display (IGOLD)|r — Goblin-grade accounting. Today's net, yesterday, this week and this month, every character's balance and the all-characters total.")
     Block("|cffffd200Ideal One-Click Purveyor, Evaluator & Net (IOPEN)|r — Shows whether the profession items in your bags are worth more disenchanted or sold — labelled prices on every bag tooltip, and one click to process them.")
+    Block("|cffffd200Ideal Detailed Analysis & Threat Analyzer (IDATA)|r — Damage, threat and loot-roll meters, with threat on every nameplate.")
+    Block("|cffffd200Ideal Echoed Chat History, On Return (IECHO)|r — Restores your chat history in the chat window after a reload or relog — in colour, with a gold divider marking where restored lines end and live chat begins.")
     Block("What changed in each build: see the What's New tab.")
     child:SetSize(492, y + 6)
     panel.aboutBlocks = blocks
@@ -2058,8 +2077,8 @@ local function CreateMinimapButton()
   btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   btn:RegisterForDrag("LeftButton")
 
-  local icon = btn:CreateTexture(nil, "BACKGROUND")
-  icon:SetSize(20, 20)
+  local icon = btn:CreateTexture(nil, "ARTWORK")
+  icon:SetSize(23, 23)
   icon:SetPoint("CENTER", 0, 0)
   icon:SetTexture("Interface\\AddOns\\IdealDungeonLevelExplorer\\IdealEye")
 
@@ -2125,7 +2144,6 @@ local function CreateMinimapButton()
     if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
     IdealDungeonLevelExplorerDB.notify = (IdealDungeonLevelExplorerDB.notify == false)
     if panel and panel.notifyBox then panel.notifyBox:SetChecked(IdealDungeonLevelExplorerDB.notify) end
-    NotifyChat("|cff33ff99IDLE:|r level notifications " .. (IdealDungeonLevelExplorerDB.notify and "ON" or "OFF"))
   end
   IDLE.FlipNotify = FlipNotify
 
@@ -2192,7 +2210,6 @@ local function FlipBarShow()
   IdealDungeonLevelExplorerDB.showBar = (IdealDungeonLevelExplorerDB.showBar == false)
   ApplyBarVisibility()
   if panel and panel.barBox then panel.barBox:SetChecked(IdealDungeonLevelExplorerDB.showBar) end
-  NotifyChat("|cff33ff99IDLE:|r bar " .. (IdealDungeonLevelExplorerDB.showBar and "ON" or "OFF"))
 end
 IDLE.FlipBarShow = FlipBarShow
 
