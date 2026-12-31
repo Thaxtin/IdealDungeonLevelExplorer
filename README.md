@@ -20,7 +20,7 @@ For every dungeon in WoW Forever, IDLE tells you the two levels that matter: the
 - Level-up notifications the moment a dungeon's pickup or ideal level opens, with a tick in the panel to silence them
 - Shift+click a row to mark a dungeon Done, per character; Done dungeons stop counting and stop notifying
 - Click a row to open that dungeon in the Dungeon Journal addon, if you have it
-- Its own small bar — "IDLE: N ready" on screen whether or not you run Titan Panel, with a tooltip showing what's in your window now and what opens next; shift-drag it where you like, hide it from any right-click menu
+- Its own small bar — "IDLE: N ready" on screen whether or not you run Titan Panel, with a tooltip showing what's in your window now and what opens next; it snaps to the other Ideal bars into one strip — drag the strip to move it, pull a bar away to break it loose, drop it back to snap in, middle included; Lock bar and Snap ticks in the right-click menu and panel, hide it from any right-click menu
 - Optional Titan Panel plugin — the same readout and tooltip on your Titan bar
 - A resizable panel — drag the grip marks on its top or bottom edge to see more dungeons at once; it remembers the height
 - A minimap button (drag it where you like, or hide it from the panel) and one slash command: /idle

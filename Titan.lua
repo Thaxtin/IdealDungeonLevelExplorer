@@ -63,10 +63,6 @@ local function PrepareTitanMenu()
   if type(TitanPanelRightClickMenu_AddTitle) == "function" then
     pcall(TitanPanelRightClickMenu_AddTitle, title)
   end
-  if type(TitanPanelRightClickMenu_AddCommand) == "function" then
-    pcall(TitanPanelRightClickMenu_AddCommand, "Open Panel", TITAN_ID,
-      function() if IDLE.TogglePanel then IDLE.TogglePanel() end end)
-  end
   -- SOP S17 mirror standard (2026-12-20): the panel's frequent
   -- tick rides beside the open entry here too, through Titan's
   -- own raw-button route (its AddToggleVar only toggles Titan
@@ -76,7 +72,7 @@ local function PrepareTitanMenu()
   -- hide never enters a menu; it stays the panel tick alone.
   if type(TitanPanelRightClickMenu_AddButton) == "function" then
     local info = {}
-    info.text = "Notify on level-up"
+    info.text = "|cffebe6d6Notify on level-up|r"
     info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
     info.func = function() if IDLE.FlipNotify then IDLE.FlipNotify() end end
     pcall(TitanPanelRightClickMenu_AddButton, info)
@@ -86,9 +82,21 @@ local function PrepareTitanMenu()
   -- every button surface. Same store, same flip (IDLE.FlipBarShow).
   if type(TitanPanelRightClickMenu_AddButton) == "function" then
     local info = {}
-    info.text = "Show bar"
+    info.text = "|cffebe6d6Show bar|r"
     info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.showBar == false)
     info.func = function() if IDLE.FlipBarShow then IDLE.FlipBarShow() end end
+    pcall(TitanPanelRightClickMenu_AddButton, info)
+  end
+  -- SOP §28: Snap tick mirrors on Titan too; bar menu =
+  -- Titan menu entries + Show bar + Snap.
+  if type(TitanPanelRightClickMenu_AddButton) == "function" then
+    local info = {}
+    info.text = "|cffebe6d6Snap to other Ideal bars|r"
+    info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.barSnapTick == false)
+    info.func = function()
+      if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+      IdealDungeonLevelExplorerDB.barSnapTick = IdealDungeonLevelExplorerDB.barSnapTick == false
+    end
     pcall(TitanPanelRightClickMenu_AddButton, info)
   end
   if type(TitanPanelRightClickMenu_AddControlVars) == "function" then

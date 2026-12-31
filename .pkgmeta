@@ -1,7 +1,0 @@
-package-as: IdealDungeonLevelExplorer
-
-enable-nolib-creation: no
-
-ignore:
-  - .github
-  - .previews

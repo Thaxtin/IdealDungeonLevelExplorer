@@ -842,12 +842,11 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.3.3", "The bar now snaps to the other Ideal bars into one strip: drag the strip to move it, pull a bar away to break it loose, drop it back to snap in — middle included. Lock and Snap ticks live in the menu and the panel." },
   { "1.3.2", "The About page addresses now sit in gold boxes you can click to copy, and the family list is current. The minimap eye sits properly in its ring, and flipping the ticks no longer prints to chat." },
   { "1.3.1", "The bar, minimap and Titan tooltips now wear identical colours." },
   { "1.3.0", "New: IDLE has its own bar. The ready count now sits on a small bar of IDLE's own, on screen whether or not you run Titan Panel - same readout, same tooltip, same clicks: left click opens the panel, right click is Options, with a Show bar tick in the menu to show or hide the bar. The old middle click is gone from all three. Shift + left click and hold drags it where you want it, and it remembers the spot. Don't want it? Hide it with /idle bar, the Show bar tick in the panel, or the Show bar tick in either right-click menu - and bring it back the same way. The panel itself now resizes: drag the grip marks on its top or bottom edge to make it taller or shorter, and it remembers the height." },
   { "1.2.0", "New: the dungeon list now carries a Legacy column - LC1, LC2, LC3 for the Legacy Challenge tiers, read from the game itself, and a tag lights up when your account's Legacy Challenges show that dungeon complete. An All / Legacy toggle on the legend row swaps the list to the Legacy view: every challenge with its dungeons and checkmarks, and IDLE's levels beside them. A Legacy Challenges button beside the Dungeons tab opens the game's own Legacy window - the Titan and minimap buttons open it too, with a middle click. The panel also names the next level where the list changes, the window dungeon that closes soonest is bracketed » like this «, and a level-up notice flags a Legacy dungeon entering your window. Level-up notices are banner and sound only now - nothing prints to your chat. Fixed: Done marks from before the settings-store move now carry across on their own, and your marks are kept under your character's full name, surname included." },
-  { "1.1.0", "Fixed: the Titan readout could sit on your old level right after a ding - it now updates with the level you just gained. The Titan button's right-click menu opens now, the tabs live inside the panel in the family style, and the AddOns list shows the Ideal seal; the crimson pupil stays on the minimap button and the Titan readout. The minimap button also gains a right-click menu, and dragging it no longer opens the panel by accident. In Titan Panel's plugin menu, IDLE now files under its own Ideal heading. The About and What's New pages now stop scrolling at the end of their text instead of letting it scroll away, and start right under the tabs. The Titan tooltip shows its name once." },
-  { "1.0.0", "New icon: the crimson pupil. The minimap button and the Titan readout now wear IDLE's own crimson-and-gold pupil, drawn for the addon - the borrowed green eye and the old gold eye are retired." },
 }
 
 -- Version tracking on login. The once-per-update chat line that
@@ -1409,6 +1408,32 @@ local function CreatePanel()
   panel.barLabel = barLabel
   panel.barBox = barBox
 
+
+  -- Lock/Snap in Settings too (SOP): panel ticks bottom-left.
+  local snapBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  snapBox:SetSize(22, 22)
+  snapBox:SetPoint("BOTTOMLEFT", 20, 50)
+  snapBox:SetScript("OnClick", function(self)
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    IdealDungeonLevelExplorerDB.barSnapTick = self:GetChecked() and true or false
+  end)
+  local snapLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  snapLabel:SetPoint("LEFT", snapBox, "RIGHT", 2, 0)
+  snapLabel:SetText("Snap to other Ideal bars")
+  snapLabel:SetTextColor(0.92, 0.90, 0.84)
+  panel.snapBox = snapBox
+  local lockBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  lockBox:SetSize(22, 22)
+  lockBox:SetPoint("BOTTOMLEFT", 20, 24)
+  lockBox:SetScript("OnClick", function(self)
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    IdealDungeonLevelExplorerDB.barLocked = self:GetChecked() and true or false
+  end)
+  local lockLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  lockLabel:SetPoint("LEFT", lockBox, "RIGHT", 2, 0)
+  lockLabel:SetText("Lock bar")
+  lockLabel:SetTextColor(0.92, 0.90, 0.84)
+  panel.lockBox = lockBox
   local status = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   status:SetPoint("TOPLEFT", 146, -103)  -- beside the view toggles (Thaxtin, 2026-12-20): the headline count was getting lost in the bottom stack
   status:SetJustifyH("LEFT")
@@ -1870,6 +1895,8 @@ local function CreatePanel()
     end
     if panel.barBox then
       panel.barBox:SetChecked(not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.showBar == false))
+      if panel.snapBox then panel.snapBox:SetChecked(not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.barSnapTick == false)) end
+      if panel.lockBox then panel.lockBox:SetChecked(type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.barLocked == true) end
     end
     RefreshRows()
     if PlaySound then pcall(PlaySound, 856) end  -- quest-log page turn
@@ -2068,6 +2095,41 @@ local AddOptionsEntries
 
 local btn
 
+-- Menu timeout copied IDATA Broker.lua WatchMenu
+-- (IGROW correct base): stays while mouse over menu
+-- or anchor, no timeout/fade, closes mouse gone both.
+local menuWatcher, menuAnchor = nil, nil
+local function WatchMenu(anchor)
+  menuAnchor = anchor
+  if not menuWatcher then
+    menuWatcher = CreateFrame("Frame")
+    local acc = 0
+    menuWatcher:SetScript("OnUpdate", function(self, elapsed)
+      acc = acc + (elapsed or 0)
+      if acc < 0.1 then return end
+      acc = 0
+      local list = _G.DropDownList1
+      if not list or not list.IsShown or not list:IsShown() then
+        self:Hide(); return
+      end
+      local function over(f)
+        if not f or type(f.IsMouseOver) ~= "function" then return nil end
+        local ok, v = pcall(f.IsMouseOver, f)
+        if ok and type(v) == "boolean" then return v end
+        return nil
+      end
+      if over(list) == false and over(menuAnchor) == false then
+        self:Hide()
+        if type(_G.CloseDropDownMenus) == "function" then
+          pcall(_G.CloseDropDownMenus)
+        end
+      elseif list.SetAlpha then
+        list:SetAlpha(1)
+      end
+    end)
+  end
+  menuWatcher:Show()
+end
 local function CreateMinimapButton()
   if btn then return end
   btn = CreateFrame("Button", "IdealDungeonLevelMinimapButton", Minimap)
@@ -2155,7 +2217,7 @@ local function CreateMinimapButton()
         if AddOptionsEntries then AddOptionsEntries() end
       end)
     end
-    ToggleDropDownMenu(1, nil, minimapMenu, btn, 0, 0)
+    ToggleDropDownMenu(1, nil, minimapMenu, btn, 0, 0); WatchMenu(btn)
   end
   btn:SetScript("OnClick", function(self, button)
     if self.dragMoved then self.dragMoved = false; return end
@@ -2171,7 +2233,8 @@ local function CreateMinimapButton()
     end
     GameTooltip:AddLine(" ", 1, 1, 1, true)
     GameTooltip:AddLine(TIP_CLICK .. "Left click: toggle panel|r", 1, 1, 1, true)
-    GameTooltip:AddLine(TIP_CLICK .. "Left click and hold: drag|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Drag left end: move strip|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Drag a bar away: break loose|r", 1, 1, 1, true)
     GameTooltip:AddLine(TIP_CLICK .. "Right click: Options|r", 1, 1, 1, true)
     GameTooltip:Show()
   end)
@@ -2217,20 +2280,63 @@ IDLE.FlipBarShow = FlipBarShow
 -- button): the minimap menu and the bar menu both build from here,
 -- so the two menus can never drift. Checked state reads the store
 -- at menu-open time (the initialize function runs per open).
+
 AddOptionsEntries = function()
   local info = UIDropDownMenu_CreateInfo()
-  info.text = "Open Panel"
-  info.notCheckable = true
-  info.func = function() TogglePanel() end
-  UIDropDownMenu_AddButton(info)
-  info = UIDropDownMenu_CreateInfo()
-  info.text = "Notify on level-up"
+  info.text = "|cffebe6d6Notify on level-up|r"
   info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.notify == false)
   info.func = function() if IDLE.FlipNotify then IDLE.FlipNotify() end end
   UIDropDownMenu_AddButton(info)
   info = UIDropDownMenu_CreateInfo()
-  info.text = "Show bar"
+  info.text = "|cffebe6d6Show bar|r"
   info.checked = BarShown()
+  info.func = function() FlipBarShow() end
+  UIDropDownMenu_AddButton(info)
+  info = UIDropDownMenu_CreateInfo()
+  info.text = "|cffebe6d6Snap to other Ideal bars|r"
+  info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB.barSnapTick == false)
+  info.func = function()
+    if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+    IdealDungeonLevelExplorerDB.barSnapTick = IdealDungeonLevelExplorerDB.barSnapTick == false
+  end
+  UIDropDownMenu_AddButton(info)
+  -- Standard display block, copied IMOB Bar.lua
+  -- AddBarDisplayEntries: separator, Show Icon, Show
+  -- Label Text, Show Colored Text, Hide.
+  info = UIDropDownMenu_CreateInfo()
+  info.text = ""
+  info.disabled = true
+  info.notCheckable = true
+  UIDropDownMenu_AddButton(info)
+  local function dtick(label, key, defaultOn)
+    info = UIDropDownMenu_CreateInfo()
+    info.text = "|cffebe6d6" .. label .. "|r"
+    if defaultOn == false then
+      info.checked = type(IdealDungeonLevelExplorerDB) == "table"
+        and IdealDungeonLevelExplorerDB[key] == true
+    else
+      info.checked = not (type(IdealDungeonLevelExplorerDB) == "table" and IdealDungeonLevelExplorerDB[key] == false)
+    end
+    info.func = function()
+      if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+      if defaultOn == false then
+        IdealDungeonLevelExplorerDB[key] =
+          IdealDungeonLevelExplorerDB[key] ~= true
+      else
+        IdealDungeonLevelExplorerDB[key] =
+          IdealDungeonLevelExplorerDB[key] == false
+      end
+      if IDLE.RefreshBar then IDLE.RefreshBar() end
+    end
+    UIDropDownMenu_AddButton(info)
+  end
+  dtick("Lock bar", "barLocked", false)
+  dtick("Show Icon", "barShowIcon")
+  dtick("Show Label Text", "barShowLabel")
+  dtick("Show Colored Text", "barShowColored")
+  info = UIDropDownMenu_CreateInfo()
+  info.text = "|cffebe6d6Hide|r"
+  info.notCheckable = true
   info.func = function() FlipBarShow() end
   UIDropDownMenu_AddButton(info)
 end
@@ -2238,21 +2344,56 @@ end
 local function UpdateBarText()
   if not barFrame or not barFrame.readout then return end
   local ready = WindowEntries()
-  barFrame.readout:SetText(string.format("IDLE: %d ready", #ready))
+  local db = IdealDungeonLevelExplorerDB
+  local showIcon = not (type(db) == "table" and db.barShowIcon == false)
+  local showLabel = not (type(db) == "table" and db.barShowLabel == false)
+  if barFrame.icon then
+    if showIcon then barFrame.icon:Show() else barFrame.icon:Hide() end
+  end
+  if barFrame.readout.SetTextColor then
+    if type(db) == "table" and db.barShowColored == false then
+      barFrame.readout:SetTextColor(0.92, 0.90, 0.84)
+    else
+      barFrame.readout:SetTextColor(1, 0.82, 0)
+    end
+  end
+  barFrame.readout:SetText(showLabel
+    and string.format("IDLE: %d ready", #ready)
+    or string.format("%d ready", #ready))
   -- Width follows the text (the count's digit width changes), with
   -- room for the eye and padding; never narrower than the house
   -- button feel.
-  local w = 120
+  -- Width copied IDATA Logic.lua BarWidth verbatim.
+  local function BarWidth(textWidth, showIcon)
+    if type(textWidth) ~= "number" or textWidth ~= textWidth
+      or textWidth <= 0 then
+      return showIcon == false and 80 or 110
+    end
+    if showIcon == false then
+      return math.max(60, math.ceil(textWidth) + 14)
+    end
+    return math.max(110, math.ceil(textWidth) + 35)
+  end
   local ok, sw = pcall(function() return barFrame.readout:GetStringWidth() end)
-  if ok and type(sw) == "number" and sw > 0 then w = math.max(120, sw + 44) end
-  barFrame:SetWidth(w)
+  local w = BarWidth(ok and sw or nil, showIcon)
+  if math.abs((barFrame:GetWidth() or 0) - w) > 0.5 then
+    barFrame:SetWidth(w)
+  end
 end
 IDLE.RefreshBar = UpdateBarText
+
 
 local function PlaceBar()
   if not barFrame then return end
   local db = IdealDungeonLevelExplorerDB
   barFrame:ClearAllPoints()
+  -- Stale follower-anchor placement (LEFT/RIGHT x=0 with
+  -- a saved snap) is not a placement; ignore it.
+  if type(db) == "table"
+      and (db.barPoint == "LEFT" or db.barPoint == "RIGHT")
+      and db.barX == 0 then
+    db.barPoint, db.barRelPoint, db.barX, db.barY = nil, nil, nil, nil
+  end
   if type(db) == "table" and type(db.barPoint) == "string"
       and type(db.barRelPoint) == "string"
       and type(db.barX) == "number" and type(db.barY) == "number" then
@@ -2272,14 +2413,242 @@ local function ToggleBarMenu()
       if AddOptionsEntries then AddOptionsEntries() end
     end)
   end
-  ToggleDropDownMenu(1, nil, barMenu, barFrame, 0, 0)
+  ToggleDropDownMenu(1, nil, barMenu, barFrame, 0, 0); WatchMenu(barFrame)
 end
+
+
+-- Bar snap strip (SOP §28). Copied: IDATA Logic.lua SnapSide/
+-- BestSnap scoring (edge within 24, alignment within 48,
+-- nearest side wins), restricted LEFT/RIGHT, flush seam.
+-- Shared registry: every Ideal bar signs its frame in; subset
+-- installs work alone, no host addon.
+local function BarRegistry()
+  local reg = _G.IdealBarStrip or _G.IdealBarRegistry
+  if type(reg) ~= "table" then reg = {} end
+  _G.IdealBarStrip = reg
+  _G.IdealBarRegistry = reg
+  -- Copied verbatim IDATA Bar.lua Registry stale-claim
+  -- fix: one entry per id, newest wins.
+  for i = #reg, 1, -1 do
+    if type(reg[i]) ~= "table" or not reg[i].frame then
+      table.remove(reg, i)
+    elseif type(reg[i].id) ~= "string" or reg[i].id == "" then
+      local nm = reg[i].name or reg[i].key
+        or (reg[i].frame.GetName and reg[i].frame:GetName())
+      reg[i].id = (type(nm) == "string" and nm ~= ""
+        and nm) or ("BAR" .. i)
+    end
+  end
+  local seenId = {}
+  for i = #reg, 1, -1 do
+    if seenId[reg[i].id] then
+      table.remove(reg, i)
+    else
+      seenId[reg[i].id] = true
+    end
+  end
+  return reg
+end
+local function BarRect(f)
+  if not f.GetRect then return nil end
+  local ok, l, b, w, h = pcall(f.GetRect, f)
+  if not ok or type(l) ~= "number" or type(b) ~= "number" or type(w) ~= "number" or type(h) ~= "number" then return nil end
+  return { l, l + w, b, b + h }
+end
+-- Copied: IDATA Logic.lua bar snap constants verbatim.
+local BAR_SNAP_EDGE = 24
+local BAR_SNAP_ALIGN = 48
+local BAR_BREAK_DIST = 40
+local BAR_REJOIN_DIST = 24
+local BAR_BASE_LEVEL = 10
+local BAR_DRAG_RAISE = 100
+-- Copied verbatim: IDATA Logic.lua BarDragDecision
+-- (seat/hysteresis) and BarStripDropSeat (drop-seat).
+local function BarDragDecision(distance, broke, inStrip, isHead)
+  if not inStrip then return "loose" end
+  if isHead then return "strip" end
+  if type(distance) ~= "number" or distance ~= distance then
+    return broke and "break" or "strip"
+  end
+  if broke then
+    return distance <= BAR_REJOIN_DIST and "rejoin" or "break"
+  end
+  if distance <= BAR_BREAK_DIST then return "strip" end
+  return "break"
+end
+local function BarStripDropSeat(rect, others)
+  if type(rect) ~= "table" then return nil end
+  for i = 1, 4 do
+    if type(rect[i]) ~= "number" then return nil end
+  end
+  local cx = (rect[1] + rect[2]) / 2
+  local cy = (rect[3] + rect[4]) / 2
+  local bestId, bestSide, bestDist = nil, nil, nil
+  for _, other in ipairs(others or {}) do
+    local o = other.rect
+    if type(o) == "table" and type(o[1]) == "number" then
+      local crossV = math.min(math.abs(rect[3] - o[3]),
+        math.abs(rect[4] - o[4]))
+      local nearX = rect[1] <= o[2] + BAR_SNAP_EDGE
+        and rect[2] >= o[1] - BAR_SNAP_EDGE
+      if crossV <= BAR_SNAP_ALIGN and nearX then
+        local midY = (o[3] + o[4]) / 2
+        local ld = (cx - o[1]) ^ 2 + (cy - midY) ^ 2
+        local rd = (cx - o[2]) ^ 2 + (cy - midY) ^ 2
+        local side, dist = "LEFT", ld
+        if rd < ld then side, dist = "RIGHT", rd end
+        if bestDist == nil or dist < bestDist then
+          bestId, bestSide, bestDist = other.id, side, dist
+        end
+      end
+    end
+  end
+  return bestId, bestSide
+end
+IDLE.BarDragDecision = BarDragDecision
+IDLE.BarStripDropSeat = BarStripDropSeat
+IDLE.BAR_SNAP_EDGE, IDLE.BAR_SNAP_ALIGN, IDLE.BAR_BREAK_DIST =
+  BAR_SNAP_EDGE, BAR_SNAP_ALIGN, BAR_BREAK_DIST
+-- Owner layout writer copied IDATA Bar.lua LayoutStrip
+-- shape: head keeps spot, visible followers anchor
+-- LEFT to previous visible RIGHT flush, hidden close gap.
+local function LayoutStrip()
+  local reg = BarRegistry()
+  local prev = nil
+  for _, e in ipairs(reg) do
+    local shown = true
+    if type(e.shown) == "function" then
+      local ok, v = pcall(e.shown)
+      if ok and v == false then shown = false end
+    elseif e.frame and e.frame.IsShown and not e.frame:IsShown() then
+      shown = false
+    end
+    if shown and e.frame then
+      if prev and e.frame ~= barFrame then
+        -- Only reseat pieces already in chain.
+        if e.frame.stripAnchor then
+          e.frame:ClearAllPoints()
+          pcall(e.frame.SetPoint, e.frame, "LEFT", prev.frame, "RIGHT", 0, 0)
+        end
+      end
+      prev = e
+    end
+  end
+end
+local function SnapSideLR(rect, other)
+  local crossV = math.min(math.abs(rect[3] - other[3]),
+    math.abs(rect[4] - other[4]))
+  local candidates = {
+    { side = "RIGHT", edge = math.abs(rect[1] - other[2]) },
+    { side = "LEFT", edge = math.abs(rect[2] - other[1]) },
+  }
+  local best, bestScore = nil, nil
+  for _, c in ipairs(candidates) do
+    if c.edge <= BAR_SNAP_EDGE and crossV <= BAR_SNAP_ALIGN then
+      local score = c.edge + crossV
+      if bestScore == nil or score < bestScore then
+        best, bestScore = c.side, score
+      end
+    end
+  end
+  return best
+end
+local function SnapTickOn()
+  return not (type(IdealDungeonLevelExplorerDB) == "table"
+    and IdealDungeonLevelExplorerDB.barSnapTick == false)
+end
+local function StripOthers(self)
+  if not SnapTickOn() then return {} end
+  local out = {}
+  for _, e in ipairs(BarRegistry()) do
+    if e.frame ~= self and e.frame:IsShown() then
+      local r = BarRect(e.frame)
+      if r then out[#out + 1] = { entry = e, rect = r } end
+    end
+  end
+  return out
+end
+local function AnchorToStrip(self, entry, side)
+  -- Elected-owner cycle guard (live 2026-12-30 vs IMOB):
+  -- walk anchor chain via stripAnchor AND GetPoint
+  -- relatives; refuse any anchor depending on us.
+  local walk, guard = entry, 0
+  while walk and walk.frame and guard < 32 do
+    if walk.frame == self then return false end
+    local nxt = walk.frame.stripAnchor
+    -- IGROW exception shape: stripAnchor may be the
+    -- frame itself, not an entry table.
+    if nxt and not nxt.frame and nxt.GetPoint then
+      nxt = { frame = nxt, id = nxt.id }
+    end
+    if not nxt and walk.frame.GetPoint then
+      local ok, _, rel = pcall(walk.frame.GetPoint, walk.frame, 1)
+      if ok and rel and rel ~= UIParent then
+        nxt = { frame = rel }
+      end
+    end
+    walk = nxt
+    guard = guard + 1
+  end
+  self:ClearAllPoints()
+  local ok
+  if side == "RIGHT" then
+    ok = pcall(self.SetPoint, self, "LEFT", entry.frame, "RIGHT", 0, 0)
+  else
+    ok = pcall(self.SetPoint, self, "RIGHT", entry.frame, "LEFT", 0, 0)
+  end
+  if not ok then return false end
+  self.stripAnchor, self.stripSide = entry, side
+  if type(IdealDungeonLevelExplorerDB) == "table" then
+    IdealDungeonLevelExplorerDB.barLoose = nil
+  end
+  -- Middle insert: former follower of our anchor
+  -- re-anchors to us, strip shifts right flush.
+  if side == "RIGHT" then
+    for _, e in ipairs(BarRegistry()) do
+      if e.frame and e.frame ~= self and e.frame ~= entry.frame
+          and e.frame.stripAnchor
+          and (e.frame.stripAnchor == entry
+            or e.frame.stripAnchor.frame == entry.frame) then
+        e.frame:ClearAllPoints()
+        pcall(e.frame.SetPoint, e.frame, "LEFT", self, "RIGHT", 0, 0)
+        e.frame.stripAnchor = { id = "IDLE", frame = self }
+        e.frame.stripSide = "RIGHT"
+      end
+    end
+  end
+  -- Layering (SOP §28): follower one level above its anchor,
+  -- head lowest, strip order rises left to right.
+  if entry.frame.GetFrameLevel and self.SetFrameLevel then
+    self:SetFrameLevel((entry.frame:GetFrameLevel() or 1) + 1)
+  end
+end
+local function SaveBarPos(self)
+  local point, rel, relPoint, x, y = self:GetPoint(1)
+  if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
+  -- Placement remembers reload: only a UIParent-relative
+  -- point is a placement; a strip follower saves its seat.
+  if not (type(self.stripAnchor) == "table" and type(self.stripAnchor.id) == "string")
+      and type(point) == "string" and type(x) == "number"
+      and not IsSecret(x) and not IsSecret(y) then
+    IdealDungeonLevelExplorerDB.barPoint = point
+    IdealDungeonLevelExplorerDB.barRelPoint = relPoint
+    IdealDungeonLevelExplorerDB.barX = x
+    IdealDungeonLevelExplorerDB.barY = y
+  end
+  if type(self.stripAnchor) == "table" and type(self.stripAnchor.id) == "string" then
+    IdealDungeonLevelExplorerDB.barSnap = self.stripAnchor.id .. ":" .. self.stripSide
+  else
+    IdealDungeonLevelExplorerDB.barSnap = nil
+  end
+end
+IDLE.BarSnapSideLR = SnapSideLR
 
 local function CreateBar()
   if barFrame then return end
   barFrame = CreateFrame("Button", "IdealDungeonLevelBar", UIParent, "BackdropTemplate")
   barFrame:SetSize(140, 24)
-  barFrame:SetFrameStrata("MEDIUM")
+  barFrame:SetFrameStrata("HIGH")
   barFrame:SetClampedToScreen(true)
   barFrame:SetMovable(true)
   barFrame:EnableMouse(true)
@@ -2297,6 +2666,7 @@ local function CreateBar()
   readout:SetJustifyH("LEFT")
   readout:SetTextColor(0.92, 0.90, 0.84)
   barFrame.readout = readout
+  barFrame.icon = icon
 
   local hi = barFrame:CreateTexture()
   hi:SetAllPoints(barFrame)
@@ -2311,42 +2681,126 @@ local function CreateBar()
   -- the panel toggle, so dragging must ask for the shift. The drag
   -- guard mirrors the minimap button's: a drag that moved is not
   -- a click.
+  -- Any-piece drag, copied IDATA Bar.lua DragStart/
+  -- DragUpdate/DragStop shape: plain grab carries strip
+  -- whole via cursor-delta PlaceAt(head); Alt+drag
+  -- detach/rearrange. StartMoving on an anchored piece
+  -- tore the strip live — never again.
+  local function PlaceAt(f, left, top)
+    local scale = f:GetScale() or 1
+    if scale <= 0 then scale = 1 end
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT",
+      left / scale, top / scale)
+  end
+  local dragState = nil
   barFrame:SetScript("OnDragStart", function(self)
-    if IsShiftKeyDown and IsShiftKeyDown() then
-      self.dragging = true
-      self.dragMoved = false
-      local cx, cy = self:GetCenter()
-      self.dragStartX, self.dragStartY = cx, cy
-      self:StartMoving()
+    if InCombatLockdown and InCombatLockdown() then return end
+    if type(IdealDungeonLevelExplorerDB) == "table"
+      and IdealDungeonLevelExplorerDB.barLocked == true then return end
+    local root, guard = self, 0
+    while type(root.stripAnchor) == "table"
+        and type(root.stripAnchor.id) == "string"
+        and root.stripAnchor.frame and guard < 32 do
+      root = root.stripAnchor.frame
+      guard = guard + 1
+    end
+    local cx, cy = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale() or 1
+    dragState = {
+      cx = cx / scale, cy = cy / scale,
+      root = root, rootLeft = root:GetLeft(),
+      rootTop = root:GetTop(),
+      left = self:GetLeft(), top = self:GetTop(),
+      detach = false, broke = false,
+      inStrip = root ~= self,
+      moved = false,
+    }
+    self.dragging = true
+    self.dragMoved = false
+    if self.SetFrameLevel then
+      self:SetFrameLevel(BAR_BASE_LEVEL + BAR_DRAG_RAISE)
     end
   end)
   barFrame:SetScript("OnUpdate", function(self)
-    if not self.dragging then return end
-    local cx, cy = self:GetCenter()
-    if cx and self.dragStartX
-        and (math.abs(cx - self.dragStartX) > 2 or math.abs(cy - self.dragStartY) > 2) then
+    if not dragState or not self.dragging then return end
+    local cx, cy = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale() or 1
+    local dx = cx / scale - dragState.cx
+    local dy = cy / scale - dragState.cy
+    if math.abs(dx) > 2 or math.abs(dy) > 2 then
+      dragState.moved = true
       self.dragMoved = true
+    end
+    -- Plain drag (Thaxtin): under break distance strip
+    -- moves as one; past it piece breaks/rearranges.
+    local dist = math.sqrt(dx * dx + dy * dy)
+    local decision = BarDragDecision(dist, dragState.broke,
+      dragState.inStrip, false)
+    if decision == "break" and not dragState.broke then
+      dragState.broke = true
+      -- PinStaleChainHeads shape copied IDATA Bar.lua:
+      -- pin remaining strip head at its seat so the
+      -- broken piece separates cleanly.
+      if dragState.root and dragState.rootLeft then
+        PlaceAt(dragState.root, dragState.rootLeft, dragState.rootTop)
+      end
+    end
+    if decision == "rejoin" then dragState.broke = false end
+    if dragState.broke then
+      if dragState.left then
+        PlaceAt(self, dragState.left + dx, dragState.top + dy)
+      end
+    elseif dragState.rootLeft then
+      PlaceAt(dragState.root,
+        dragState.rootLeft + dx, dragState.rootTop + dy)
     end
   end)
   barFrame:SetScript("OnDragStop", function(self)
     if not self.dragging then return end
     self.dragging = false
-    self:StopMovingOrSizing()
-    local point, _, relPoint, x, y = self:GetPoint(1)
-    if type(point) == "string" and type(relPoint) == "string"
-        and type(x) == "number" and type(y) == "number"
-        and not IsSecret(x) and not IsSecret(y) then
-      if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
-      IdealDungeonLevelExplorerDB.barPoint = point
-      IdealDungeonLevelExplorerDB.barRelPoint = relPoint
-      IdealDungeonLevelExplorerDB.barX = x
-      IdealDungeonLevelExplorerDB.barY = y
+    local was = dragState
+    dragState = nil
+    if was and was.inStrip and not was.broke and was.root
+        and was.root ~= self then
+      -- Rejoined under rejoin distance: reseat flush.
+      for _, e in ipairs(BarRegistry()) do
+        if e.frame == was.root then AnchorToStrip(self, e, "RIGHT") end
+      end
+    elseif was and (was.broke or not was.inStrip) then
+      -- Drop seat copied IDATA: BarStripDropSeat picks
+      -- nearest seat incl middle insert.
+      local rect = BarRect(self)
+      local bestEntry, bestSide = nil, nil
+      if rect then
+        local others = {}
+        for _, o in ipairs(StripOthers(self)) do
+          others[#others + 1] = { id = o.entry.id, rect = o.rect, entry = o.entry }
+        end
+        local tid, tside = BarStripDropSeat(rect, others)
+        if tid then
+          for _, o in ipairs(others) do
+            if o.id == tid then bestEntry, bestSide = o.entry, tside end
+          end
+        end
+      end
+      if bestEntry then
+        AnchorToStrip(self, bestEntry, bestSide)
+      else
+        self.stripAnchor, self.stripSide = nil, nil
+        if type(IdealDungeonLevelExplorerDB) == "table" then
+          IdealDungeonLevelExplorerDB.barLoose = true
+        end
+      end
     end
+    -- Only own frame saves; peer root placement is
+    -- that addon's store, never ours.
+    SaveBarPos(self)
   end)
 
   barFrame:SetScript("OnClick", function(self, button)
     if self.dragMoved then self.dragMoved = false; return end
-    if button == "RightButton" then ToggleBarMenu()
+    if button == "RightButton" then GameTooltip:Hide(); ToggleBarMenu()
     else TogglePanel() end
   end)
   barFrame:SetScript("OnEnter", function(self)
@@ -2358,7 +2812,8 @@ local function CreateBar()
     end
     GameTooltip:AddLine(" ", 1, 1, 1, true)
     GameTooltip:AddLine(TIP_CLICK .. "Left click: toggle panel|r", 1, 1, 1, true)
-    GameTooltip:AddLine(TIP_CLICK .. "Shift + left click and hold: drag|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Drag left end: move strip|r", 1, 1, 1, true)
+    GameTooltip:AddLine(TIP_CLICK .. "Drag a bar away: break loose|r", 1, 1, 1, true)
     GameTooltip:AddLine(TIP_CLICK .. "Right click: Options|r", 1, 1, 1, true)
     GameTooltip:Show()
   end)
@@ -2367,6 +2822,67 @@ local function CreateBar()
   PlaceBar()
   UpdateBarText()
   ApplyBarVisibility()
+  -- Sign into the shared strip; pre-snap onto the end when
+  -- other bars already stand and we have no saved snap.
+  local reg = BarRegistry()
+  -- Entry shape copied from IDATA Bar.lua registry protocol:
+  -- id/frame/shown/snap/save/setScale; chain links only in
+  -- frame.stripAnchor/stripSide, never prev/next on entry.
+  for i = #reg, 1, -1 do
+    if reg[i].id == "IDLE" then table.remove(reg, i) end
+  end
+  reg[#reg + 1] = {
+    id = "IDLE", frame = barFrame,
+    shown = function() return BarShown() end,
+    snap = function() return SnapTickOn() end,
+    save = function() SaveBarPos(barFrame) end,
+    setScale = function(_, scale) barFrame:SetScale(scale) end,
+    -- Elected owner (copied IDATA Bar.lua): first registry
+    -- entry owns layout; layout callback for delegation.
+    layout = function() LayoutStrip() end,
+  }
+  local db = IdealDungeonLevelExplorerDB
+  local snapped = false
+  if type(db) == "table" and type(db.barSnap) == "string" then
+    local aid, aside = db.barSnap:match("^(.+):(%a+)$")
+    for _, e in ipairs(reg) do
+      if e.id == aid and e.frame ~= barFrame then
+        AnchorToStrip(barFrame, e, aside); snapped = true
+      end
+    end
+  end
+  -- Reload keeps placement: pre-snap only first run
+  -- (no saved snap AND no saved placement).
+  if not snapped and type(db) == "table"
+      and type(db.barSnap) == "string" and SnapTickOn() then
+    -- Reconnect watcher: saved snap peer may load after
+    -- us; seat when it registers (IDATA watcher shape).
+    local aid, aside = db.barSnap:match("^(.+):(%a+)$")
+    local watch = CreateFrame("Frame")
+    local elapsed = 0
+    watch:SetScript("OnUpdate", function(self, dt)
+      elapsed = elapsed + (dt or 0)
+      if elapsed < 0.25 then return end
+      elapsed = 0
+      for _, e in ipairs(BarRegistry()) do
+        if e.id == aid and e.frame ~= barFrame then
+          -- Clear stale cycle claim before seating.
+          if e.frame.stripAnchor
+              and e.frame.stripAnchor.frame == barFrame then
+            e.frame.stripAnchor, e.frame.stripSide = nil, nil
+          end
+          AnchorToStrip(barFrame, e, aside)
+          self:SetScript("OnUpdate", nil)
+          return
+        end
+      end
+    end)
+  end
+  if not snapped and #reg > 1 and BarShown() and SnapTickOn()
+      and not (type(db) == "table" and db.barLoose == true) then
+    AnchorToStrip(barFrame, reg[#reg - 1], "RIGHT")
+    SaveBarPos(barFrame)
+  end
 end
 IDLE.CreateBar = CreateBar
 
@@ -2381,6 +2897,11 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     if IdealDungeonLevelExplorerDB.notify == nil then IdealDungeonLevelExplorerDB.notify = true end
     CreateMinimapButton()
     CreateBar()
+    -- SOP §27 test-build marker, copied shape from IDATA Core.lua.
+    if TEST_BUILD and DEFAULT_CHAT_FRAME then
+      DEFAULT_CHAT_FRAME:AddMessage(
+        "|cffffd200TEST BUILD RUNNING: IDLE " .. AddonVersion() .. "|r")
+    end
     if IDLE.CreateTitanButton then IDLE.CreateTitanButton() end
   elseif event == "PLAYER_LEVEL_UP" then
     if type(arg1) == "number" and not IsSecret(arg1) then
