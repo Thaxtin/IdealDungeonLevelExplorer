@@ -842,11 +842,11 @@ end
 -- the README changelog entry for that version: same words, so the
 -- two never drift.
 local WHATS_NEW = {
+  { "1.3.4", "Bar fixes: snatching IDLE out of the middle of the strip now disconnects both sides and closes the gap, the bar sits on top instead of hiding under its neighbours, and Show bar brings a stranded bar back." },
   { "1.3.3", "The bar now snaps to the other Ideal bars into one strip: drag the strip to move it, pull a bar away to break it loose, drop it back to snap in — middle included. Lock and Snap ticks live in the menu and the panel." },
   { "1.3.2", "The About page addresses now sit in gold boxes you can click to copy, and the family list is current. The minimap eye sits properly in its ring, and flipping the ticks no longer prints to chat." },
   { "1.3.1", "The bar, minimap and Titan tooltips now wear identical colours." },
   { "1.3.0", "New: IDLE has its own bar. The ready count now sits on a small bar of IDLE's own, on screen whether or not you run Titan Panel - same readout, same tooltip, same clicks: left click opens the panel, right click is Options, with a Show bar tick in the menu to show or hide the bar. The old middle click is gone from all three. Shift + left click and hold drags it where you want it, and it remembers the spot. Don't want it? Hide it with /idle bar, the Show bar tick in the panel, or the Show bar tick in either right-click menu - and bring it back the same way. The panel itself now resizes: drag the grip marks on its top or bottom edge to make it taller or shorter, and it remembers the height." },
-  { "1.2.0", "New: the dungeon list now carries a Legacy column - LC1, LC2, LC3 for the Legacy Challenge tiers, read from the game itself, and a tag lights up when your account's Legacy Challenges show that dungeon complete. An All / Legacy toggle on the legend row swaps the list to the Legacy view: every challenge with its dungeons and checkmarks, and IDLE's levels beside them. A Legacy Challenges button beside the Dungeons tab opens the game's own Legacy window - the Titan and minimap buttons open it too, with a middle click. The panel also names the next level where the list changes, the window dungeon that closes soonest is bracketed » like this «, and a level-up notice flags a Legacy dungeon entering your window. Level-up notices are banner and sound only now - nothing prints to your chat. Fixed: Done marks from before the settings-store move now carry across on their own, and your marks are kept under your character's full name, surname included." },
 }
 
 -- Version tracking on login. The once-per-update chat line that
@@ -2272,6 +2272,27 @@ local function FlipBarShow()
   if type(IdealDungeonLevelExplorerDB) ~= "table" then IdealDungeonLevelExplorerDB = {} end
   IdealDungeonLevelExplorerDB.showBar = (IdealDungeonLevelExplorerDB.showBar == false)
   ApplyBarVisibility()
+  -- Bar never strands: showing a bar anchored offscreen
+  -- or to a hidden peer reseats it top-centre.
+  if IdealDungeonLevelExplorerDB.showBar and barFrame then
+    local l, t
+    if barFrame.GetLeft then
+      local ok1, v1 = pcall(barFrame.GetLeft, barFrame)
+      local ok2, v2 = pcall(barFrame.GetTop, barFrame)
+      if ok1 and ok2 then l, t = v1, v2 end
+    end
+    local w = UIParent and UIParent.GetWidth and UIParent:GetWidth() or 0
+    local h = UIParent and UIParent.GetHeight and UIParent:GetHeight() or 0
+    if not l or not t or l < -50 or t < 0 or (w > 0 and l > w)
+        or (h > 0 and t > h + 50) then
+      barFrame.stripAnchor, barFrame.stripSide = nil, nil
+      IdealDungeonLevelExplorerDB.barSnap = nil
+      IdealDungeonLevelExplorerDB.barLoose = true
+      barFrame:ClearAllPoints()
+      barFrame:SetPoint("TOP", UIParent, "TOP", 0, -28)
+      barFrame:Show()
+    end
+  end
   if panel and panel.barBox then panel.barBox:SetChecked(IdealDungeonLevelExplorerDB.showBar) end
 end
 IDLE.FlipBarShow = FlipBarShow
@@ -2619,9 +2640,10 @@ local function AnchorToStrip(self, entry, side)
   end
   -- Layering (SOP §28): follower one level above its anchor,
   -- head lowest, strip order rises left to right.
-  if entry.frame.GetFrameLevel and self.SetFrameLevel then
-    self:SetFrameLevel((entry.frame:GetFrameLevel() or 1) + 1)
+  if self.SetFrameLevel then
+    self:SetFrameLevel(BAR_BASE_LEVEL + 50)
   end
+  if self.SetFrameStrata then self:SetFrameStrata("HIGH") end
 end
 local function SaveBarPos(self)
   local point, rel, relPoint, x, y = self:GetPoint(1)
@@ -2745,6 +2767,24 @@ local function CreateBar()
       if dragState.root and dragState.rootLeft then
         PlaceAt(dragState.root, dragState.rootLeft, dragState.rootTop)
       end
+      -- Snatch out both sides: follower anchored to us
+      -- re-anchors to our old anchor, gap closes.
+      local oldAnchor = self.stripAnchor
+      if oldAnchor and oldAnchor.frame then
+        for _, e in ipairs(BarRegistry()) do
+          if e.frame and e.frame ~= self
+              and e.frame.stripAnchor
+              and (e.frame.stripAnchor.frame == self
+                or e.frame.stripAnchor == self) then
+            e.frame:ClearAllPoints()
+            pcall(e.frame.SetPoint, e.frame, "LEFT",
+              oldAnchor.frame, "RIGHT", 0, 0)
+            e.frame.stripAnchor = oldAnchor
+            e.frame.stripSide = "RIGHT"
+          end
+        end
+      end
+      self.stripAnchor, self.stripSide = nil, nil
     end
     if decision == "rejoin" then dragState.broke = false end
     if dragState.broke then
